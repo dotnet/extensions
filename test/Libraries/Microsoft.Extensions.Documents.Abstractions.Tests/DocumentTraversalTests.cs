@@ -137,6 +137,19 @@ public class DocumentTraversalTests
     }
 
     [Fact]
+    public void GetText_JoinsBlocksWithLineFeedAndKeepsBlockTextVerbatim()
+    {
+        ExtractionDocument document = new("separators");
+        ExtractionDocumentSection section = new();
+        section.Elements.Add(Text("a\r\nb"));
+        section.Elements.Add(new ExtractionDocumentImageElement(text: "c\nd"));
+        section.Elements.Add(Text("e"));
+        document.Sections.Add(section);
+
+        Assert.Equal("a\r\nb\nc\nd\ne", document.GetText());
+    }
+
+    [Fact]
     public void GetText_RepeatsSharedContentAndRejectsCyclesAndNulls()
     {
         ExtractionDocumentTextElement shared = Text("shared");
