@@ -70,7 +70,7 @@ public class DecisionDefinitionTests
                 Approved = answers.GetBinary("binary").TrueProbability > 0.5,
                 Selected = answers.GetChoice("choice").SelectedCandidateId,
                 Score = score.Score!.Value,
-                ExpectedScore = score.GetExpectedScore(new ScoreDecisionQuestion("score", "Score?", [new("low", "Low"), new("medium", "Medium"), new("high", "High")]))!.Value,
+                ExpectedScore = score.GetExpectedScore(new ScoreDecisionQuestion("score", [new("low", "Low"), new("medium", "Medium"), new("high", "High")], "Score?"))!.Value,
             };
         });
 
@@ -205,6 +205,32 @@ public class DecisionDefinitionTests
         _ = await client.GetDecisionAsync(state, definition, [new TextContent("supporting text")]);
         Assert.Equal("json state", client.LastRequest.State!.Value.GetProperty("message").GetString());
         Assert.Equal("supporting text", Assert.IsType<TextContent>(Assert.Single(client.LastRequest.Contents)).Text);
+    }
+
+    [Fact]
+    public async Task GetDecisionAsync_SnapshotsContentsAndValidatesInputs()
+    {
+        DecisionDefinition<TypedDecisionResult> definition = CreateTypedDefinition();
+        using RecordingDecisionClient client = new(request => CreateTypedDefinitionResponse(request));
+        JsonElement state = JsonSerializer.SerializeToElement(
+            new TypedDecisionState("json state"),
+            DecisionTestJsonContext.Default.TypedDecisionState);
+        TextContent supporting = new("supporting text");
+        List<AIContent> contents = [supporting];
+
+        _ = await client.GetDecisionAsync(state, definition, contents);
+        contents.Add(new TextContent("added later"));
+        Assert.Same(supporting, Assert.Single(client.LastRequest!.Contents));
+
+        _ = await client.GetDecisionAsync(new TypedDecisionState("typed state"), definition, contents);
+        Assert.Equal(new AIContent[] { supporting, contents[1] }, client.LastRequest.Contents);
+        contents.Clear();
+        Assert.Equal(2, client.LastRequest.Contents.Count);
+
+        await Assert.ThrowsAsync<ArgumentException>("state", () => client.GetDecisionAsync(default, definition));
+        await Assert.ThrowsAsync<ArgumentException>("contents", () => client.GetDecisionAsync(state, definition, [null!]));
+        await Assert.ThrowsAsync<ArgumentException>("contents", () => client.GetDecisionAsync(new TypedDecisionState("x"), definition, [null!]));
+        Assert.Equal(2, client.CallCount);
     }
 
     [Fact]

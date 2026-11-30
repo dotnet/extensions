@@ -28,6 +28,9 @@ public static class DecisionClientTypedExtensions
     /// <param name="cancellationToken">The <see cref="CancellationToken"/> to monitor for cancellation requests.</param>
     /// <returns>The typed result and the decision response it was bound from.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="client"/> or <paramref name="definition"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="state"/> has <see cref="JsonValueKind.Undefined"/> kind, or <paramref name="contents"/> contains a <see langword="null"/> item.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The response cannot be bound to the definition's questions.</exception>
     /// <exception cref="DecisionUnansweredException">A declared question was not answered.</exception>
     public static Task<DecisionResponse<TResult>> GetDecisionAsync<TResult>(
@@ -41,7 +44,7 @@ public static class DecisionClientTypedExtensions
         _ = Throw.IfNull(client);
         _ = Throw.IfNull(definition);
 
-        return GetDecisionCoreAsync(client, new DecisionRequest(state, definition.Questions, contents?.ToArray()), definition, options, cancellationToken);
+        return GetDecisionCoreAsync(client, CreateRequest(state, definition, contents), definition, options, cancellationToken);
     }
 
     /// <summary>Evaluates a typed decision definition for application-owned state.</summary>
@@ -66,7 +69,9 @@ public static class DecisionClientTypedExtensions
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="client"/> or <paramref name="definition"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="state"/> is an <see cref="AIContent"/> or a sequence of <see cref="AIContent"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="state"/> is an <see cref="AIContent"/> or a sequence of <see cref="AIContent"/>, or <paramref name="contents"/> contains a <see langword="null"/> item.
+    /// </exception>
     /// <exception cref="NotSupportedException">The definition's serializer options do not contain a contract for <typeparamref name="TState"/>.</exception>
     /// <exception cref="InvalidOperationException">The response cannot be bound to the definition's questions.</exception>
     /// <exception cref="DecisionUnansweredException">A declared question was not answered.</exception>
@@ -95,7 +100,27 @@ public static class DecisionClientTypedExtensions
         CancellationToken cancellationToken)
     {
         JsonElement stateJson = JsonSerializer.SerializeToElement(state, stateTypeInfo);
-        return GetDecisionCoreAsync(client, new DecisionRequest(stateJson, definition.Questions, contents?.ToArray()), definition, options, cancellationToken);
+        return GetDecisionCoreAsync(client, CreateRequest(stateJson, definition, contents), definition, options, cancellationToken);
+    }
+
+    private static DecisionRequest CreateRequest<TResult>(JsonElement state, DecisionDefinition<TResult> definition, IEnumerable<AIContent>? contents)
+    {
+        if (state.ValueKind == JsonValueKind.Undefined)
+        {
+            Throw.ArgumentException(nameof(state), "State must be explicit JSON.");
+        }
+
+        AIContent[]? contentsCopy = contents?.ToArray();
+        if (contentsCopy is not null && Array.Exists(contentsCopy, static content => content is null))
+        {
+            Throw.ArgumentException(nameof(contents), "Content items must not be null.");
+        }
+
+        return new DecisionRequest(definition.Questions)
+        {
+            State = state,
+            Contents = contentsCopy,
+        };
     }
 
     private static void ThrowIfContentState<TState>(TState state)

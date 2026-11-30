@@ -625,7 +625,7 @@ public sealed class DecisionDefinition<TResult>
             AddQuestion(
                 property,
                 jsonProperty.Name,
-                new ScoreDecisionQuestion(jsonProperty.Name, GetInstructions(jsonProperty, property, instructions), levels),
+                new ScoreDecisionQuestion(jsonProperty.Name, levels, GetInstructions(jsonProperty, property, instructions)),
                 enumDefinition: null,
                 usesExpectedScore,
                 CreateValueAccessor(selector));

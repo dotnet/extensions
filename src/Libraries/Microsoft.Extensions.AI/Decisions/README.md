@@ -67,7 +67,7 @@ IReadOnlyDictionary<TicketCategory, double> categories = response.GetDistributio
 DecisionResponse untyped = response.Response;
 ```
 
-State passed as a .NET object is serialized with the definition's `SerializerOptions`, so for Native AOT the state type must be in the same source-generated context as the result (for example, `TicketJsonContext.Default.Options`). For full control, serialize the state yourself with `JsonSerializer.SerializeToElement(state, typeInfo)` and pass the `JsonElement`. `AIContent` and sequences of `AIContent` can't be used as state; pass them through the `contents` parameter. To evaluate content without state, create a `DecisionRequest` with `Contents` and call the untyped `IDecisionClient.GetDecisionAsync`.
+State passed as a .NET object is serialized with the definition's `SerializerOptions`, so for Native AOT the state type must be in the same source-generated context as the result (for example, `TicketJsonContext.Default.Options`). For full control, serialize the state yourself with `JsonSerializer.SerializeToElement(state, typeInfo)` and pass the `JsonElement`. `AIContent` and sequences of `AIContent` can't be used as state; pass them through the `contents` parameter. The typed overloads always send state. To evaluate content without state, create a `DecisionRequest` from `definition.Questions`, set its `Contents`, call the untyped `IDecisionClient.GetDecisionAsync`, and map the answers with `Bind` as shown in [Binding untyped responses](#binding-untyped-responses).
 
 `DecisionResponse<TResult>.Response` exposes the underlying `DecisionResponse`, including `ModelId`, `Usage`, and the raw answers. `GetDistribution` maps a choice question's distribution to enum values.
 
