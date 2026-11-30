@@ -199,6 +199,86 @@ public class MarkdownReaderTests : DocumentReaderConformanceTests
         Assert.Equal(markdownContent, paragraph.GetMarkdown());
     }
 
+    [Fact]
+    public async Task PreservesNestedListContent()
+    {
+        string markdownContent = """
+        - Fruit
+          - Apple
+          - Banana
+        - Vegetables
+          1. Carrot
+          2. Potato
+             - Russet
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+        string[] texts = document.EnumerateContent().Select(e => e.Text!).ToArray();
+
+        Assert.Equal(["Fruit", "Apple", "Banana", "Vegetables", "Carrot", "Potato", "Russet"], texts);
+    }
+
+    [Fact]
+    public async Task PreservesListMarkersAndOrdinals()
+    {
+        string markdownContent = """
+        3. Third
+        4. Fourth
+
+        * Star
+        + Plus
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+        string markdown = document.Sections[0].GetMarkdown();
+
+        Assert.Contains("3. Third", markdown);
+        Assert.Contains("4. Fourth", markdown);
+        Assert.Contains("* Star", markdown);
+        Assert.Contains("+ Plus", markdown);
+    }
+
+    [Fact]
+    public async Task PreservesCodeBlocks()
+    {
+        string markdownContent = """
+        Before
+
+        ```csharp
+        var x = 42;
+        ```
+
+            indented code
+
+        After
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+        string markdown = document.Sections[0].GetMarkdown();
+
+        Assert.Contains("var x = 42;", markdown);
+        Assert.Contains("indented code", markdown);
+    }
+
+    [Fact]
+    public async Task SupportsTaskLists()
+    {
+        string markdownContent = """
+        - [ ] a
+        - [x] b
+          - [ ] nested c
+          - [x] nested d
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+        string markdown = document.Sections[0].GetMarkdown();
+
+        Assert.Contains("[ ] a", markdown);
+        Assert.Contains("[x] b", markdown);
+        Assert.Contains("[ ] nested c", markdown);
+        Assert.Contains("[x] nested d", markdown);
+    }
+
     private async Task<IngestionDocument> ReadAsync(string content)
     {
         using MemoryStream stream = new(System.Text.Encoding.UTF8.GetBytes(content));
