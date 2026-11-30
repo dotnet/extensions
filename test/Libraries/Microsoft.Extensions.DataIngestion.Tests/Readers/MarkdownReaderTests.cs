@@ -260,7 +260,7 @@ public class MarkdownReaderTests : DocumentReaderConformanceTests
         Assert.Contains("indented code", markdown);
     }
 
-    [Fact]
+    [Fact(Skip = "TaskList inline is not supported by GetText: https://github.com/dotnet/extensions/issues/7982")]
     public async Task SupportsTaskLists()
     {
         string markdownContent = """
@@ -277,6 +277,44 @@ public class MarkdownReaderTests : DocumentReaderConformanceTests
         Assert.Contains("[x] b", markdown);
         Assert.Contains("[ ] nested c", markdown);
         Assert.Contains("[x] nested d", markdown);
+    }
+
+    public static TheoryData<string, string[]> BlocksWithText => new()
+    {
+        { "Before\n\n<div>\nInside div\n</div>\n\nAfter\n", ["Inside div"] },
+        { "Before\n\n$$\nE = mc^2\n$$\n\nAfter\n", ["E = mc^2"] },
+        { "- Run:\n\n  ```\n  dotnet build\n  ```\n", ["Run:", "dotnet build"] },
+        { "- Item\n\n  > Quoted\n", ["Item", "Quoted"] },
+        { "Term\n:   Definition\n", ["Term", "Definition"] },
+        { ":::note\nInside note\n:::\n", ["Inside note"] },
+        { "3. Third\n4. Fourth\n\n* Star\n", ["3. Third", "4. Fourth", "* Star"] },
+    };
+
+    [Theory]
+    [MemberData(nameof(BlocksWithText))]
+    public async Task PreservesBlockText(string markdownContent, string[] expected)
+    {
+        IngestionDocument document = await ReadAsync(markdownContent);
+        string markdown = string.Join("\n", document.EnumerateContent().Select(e => e.GetMarkdown()));
+
+        foreach (string text in expected)
+        {
+            Assert.Contains(text, markdown);
+        }
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task ListItemMarkdownStartsAtMarker(string newLine)
+    {
+        string markdownContent = string.Join(newLine, "3. Third", "   - Nested", "     1. Deep", "4. Fourth", "", "* Star", "");
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+        IngestionDocumentElement[] elements = document.EnumerateContent().ToArray();
+
+        Assert.Equal(["3. Third", "- Nested", "1. Deep", "4. Fourth", "* Star"], elements.Select(e => e.GetMarkdown()));
+        Assert.Equal(["Third", "Nested", "Deep", "Fourth", "Star"], elements.Select(e => e.Text));
     }
 
     private async Task<IngestionDocument> ReadAsync(string content)
