@@ -68,7 +68,7 @@ public sealed class DecisionEnumDefinition<TEnum>
     /// <param name="instructions">Optional question instructions.</param>
     /// <returns>The choice question.</returns>
     public ChoiceDecisionQuestion CreateQuestion(string id, string? instructions = null) =>
-        new(id, instructions, Candidates);
+        new(id, Candidates, instructions);
 
     /// <summary>Maps a candidate ID to its enum value.</summary>
     /// <param name="candidateId">The exact candidate ID.</param>

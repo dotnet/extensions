@@ -23,11 +23,11 @@ public sealed class DecisionSemanticPipelineTests
 {
     private static readonly ChoiceDecisionQuestion _question = new(
         "topic",
-        "Choose the semantic topic of this chunk.",
         [
             new DecisionCandidate("technical", "Technical content"),
             new DecisionCandidate("other", "Other content"),
-        ]);
+        ],
+        "Choose the semantic topic of this chunk.");
 
     [Fact]
     public async Task RealReaderChunkerDecisionProcessorAndWriterPreserveAndSerialize()
