@@ -115,8 +115,9 @@ public sealed class ExtractionDocumentTextElement : ExtractionDocumentElement
 
     /// <summary>Gets the optional semantic role of this text element.</summary>
     /// <remarks>
-    /// Common roles are <c>heading</c> for a document heading, <c>pageHeader</c> for repeated page headers,
-    /// and <c>pageFooter</c> for repeated page footers. Custom roles are preserved without normalization.
+    /// Common roles are <c>heading</c> for a document heading, <c>caption</c> for a caption printed in the document,
+    /// <c>pageHeader</c> for repeated page headers, <c>pageFooter</c> for repeated page footers, and <c>pageNumber</c>
+    /// for page numbers. Custom roles are preserved without normalization.
     /// Consumers should treat unspecified or unrecognized roles as ordinary text.
     /// </remarks>
     public string? Role { get; }
