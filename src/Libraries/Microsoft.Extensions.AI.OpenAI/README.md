@@ -252,8 +252,9 @@ DecisionResponse response = await client.GetDecisionAsync(
     [
         new BinaryDecisionQuestion("is_late", "Was the order delivered late?"),
         new BinaryDecisionQuestion("is_damaged", "Does the package in the photo look damaged?"),
-        new ChoiceDecisionQuestion("action", "Which action should support take?",
-            [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology.")]),
+        new ChoiceDecisionQuestion("action",
+            [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology.")],
+            "Which action should support take?"),
     ],
     contents: [new DataContent(photoBytes, "image/png")]);
 
@@ -270,7 +271,7 @@ foreach (DecisionAnswer answer in response.Answers)
 record Order(string Status, int DaysLate);
 ```
 
-The state is serialized to JSON with `AIJsonUtilities.DefaultOptions`; for Native AOT, pass `JsonSerializerOptions` from a source-generated context. To send raw JSON state, construct a `DecisionRequest` with a `JsonElement`. JSON object state is sent as JSON input; other state values, such as strings, are sent as text. Question instructions and request contents can include images (`DataContent` or `UriContent`).
+The state is serialized to JSON with `AIJsonUtilities.DefaultOptions`; for Native AOT, pass `JsonSerializerOptions` from a source-generated context. To send raw JSON state, set `DecisionRequest.State` to a `JsonElement`. A request must provide state, contents, or both; otherwise the client throws `ArgumentException`. JSON object state is sent as JSON input; strings are sent as their text, and other state values (arrays, numbers, booleans, or an explicit JSON `null`) are sent as their raw JSON text. Question instructions and request contents can include images (`DataContent` or `UriContent`).
 
 ### Dependency Injection
 

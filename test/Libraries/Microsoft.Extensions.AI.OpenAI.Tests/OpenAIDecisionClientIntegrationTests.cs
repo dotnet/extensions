@@ -30,19 +30,21 @@ public class OpenAIDecisionClientIntegrationTests
 
         using JsonDocument state = JsonDocument.Parse("""{ "order": { "status": "delivered", "daysLate": 6, "customerTier": "gold" } }""");
         DecisionRequest request = new(
-            state.RootElement,
             [
                 new BinaryDecisionQuestion("is_late", "Was the order delivered late?"),
                 new ChoiceDecisionQuestion(
                     "action",
-                    "Which action should support take?",
-                    [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology."), new DecisionCandidate("none", "Take no action.")]),
+                    [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology."), new DecisionCandidate("none", "Take no action.")],
+                    "Which action should support take?"),
                 new ScoreDecisionQuestion(
                     "severity",
-                    "How severe is the delay for the customer?",
-                    [new DecisionScoreLevel("low", "Barely noticeable."), new DecisionScoreLevel("medium", "Inconvenient."), new DecisionScoreLevel("high", "Very disruptive.")]),
-            ],
-            [new TextContent("Gold-tier customers receive priority handling.")]);
+                    [new DecisionScoreLevel("low", "Barely noticeable."), new DecisionScoreLevel("medium", "Inconvenient."), new DecisionScoreLevel("high", "Very disruptive.")],
+                    "How severe is the delay for the customer?"),
+            ])
+        {
+            State = state.RootElement,
+            Contents = [new TextContent("Gold-tier customers receive priority handling.")],
+        };
 
         DecisionResponse response = await _client!.GetDecisionAsync(request);
 
@@ -62,10 +64,10 @@ public class OpenAIDecisionClientIntegrationTests
     {
         SkipIfNotEnabled();
 
-        DecisionRequest request = new(
-            null,
-            [new BinaryDecisionQuestion("is_purple", "Is the dominant color of the image purple?")],
-            [new DataContent(ImageDataUri.GetImageDataUri(), "image/png")]);
+        DecisionRequest request = new([new BinaryDecisionQuestion("is_purple", "Is the dominant color of the image purple?")])
+        {
+            Contents = [new DataContent(ImageDataUri.GetImageDataUri(), "image/png")],
+        };
 
         DecisionResponse response = await _client!.GetDecisionAsync(request);
 
@@ -112,8 +114,8 @@ public class OpenAIDecisionClientIntegrationTests
                 new BinaryDecisionQuestion("matches", "Is the dominant color of the image the expected color in the state?"),
                 new ChoiceDecisionQuestion(
                     "color",
-                    "What is the dominant color of the image?",
-                    [new DecisionCandidate("purple", "Purple."), new DecisionCandidate("green", "Green."), new DecisionCandidate("orange", "Orange.")]),
+                    [new DecisionCandidate("purple", "Purple."), new DecisionCandidate("green", "Green."), new DecisionCandidate("orange", "Orange.")],
+                    "What is the dominant color of the image?"),
             ],
             contents: [new DataContent(ImageDataUri.GetImageDataUri(), "image/png")]);
 
@@ -128,12 +130,12 @@ public class OpenAIDecisionClientIntegrationTests
         new BinaryDecisionQuestion("is_late", "Was the order delivered late?"),
         new ChoiceDecisionQuestion(
             "action",
-            "Which action should support take?",
-            [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology."), new DecisionCandidate("none", "Take no action.")]),
+            [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("apology", "Send an apology."), new DecisionCandidate("none", "Take no action.")],
+            "Which action should support take?"),
         new ScoreDecisionQuestion(
             "severity",
-            "How severe is the delay for the customer?",
-            [new DecisionScoreLevel("low", "Barely noticeable."), new DecisionScoreLevel("medium", "Inconvenient."), new DecisionScoreLevel("high", "Very disruptive.")]),
+            [new DecisionScoreLevel("low", "Barely noticeable."), new DecisionScoreLevel("medium", "Inconvenient."), new DecisionScoreLevel("high", "Very disruptive.")],
+            "How severe is the delay for the customer?"),
     ];
 
     private static void AssertSaneProbabilities(DecisionResponse response)

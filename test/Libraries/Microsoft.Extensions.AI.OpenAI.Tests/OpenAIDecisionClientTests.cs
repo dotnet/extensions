@@ -159,33 +159,38 @@ public class OpenAIDecisionClientTests
         using HttpClient httpClient = new(handler);
         using IDecisionClient client = CreateDecisionClient(httpClient, "gpt-6-luna");
 
+        using JsonDocument state = JsonDocument.Parse("""{ "ticket": "My package never arrived." }""");
         DecisionRequest request = new(
-            JsonDocument.Parse("""{ "ticket": "My package never arrived." }""").RootElement,
             [
                 new BinaryDecisionQuestion("damaged", "The photo shows a damaged package.", "Damage is visible.", "No damage is visible."),
                 new ChoiceDecisionQuestion(
                     "category",
                     [
-                        new TextContent("Which category best describes the ticket?"),
-                        new UriContent("https://example.com/reference.png", "image/png") { AdditionalProperties = new() { ["detail"] = "high" } },
-                    ],
-                    [
                         new DecisionCandidate("billing", "Payments and invoices."),
                         new DecisionCandidate("shipping", "Delivery and tracking."),
                         new DecisionCandidate("other", "Anything else."),
+                    ],
+                    [
+                        new TextContent("Which category best describes the ticket?"),
+                        new UriContent("https://example.com/reference.png", "image/png") { AdditionalProperties = new() { ["detail"] = "high" } },
                     ]),
-                new ScoreDecisionQuestion("urgency", "How urgent is the ticket?",
+                new ScoreDecisionQuestion("urgency",
                 [
                     new DecisionScoreLevel("low", "Can wait."),
                     new DecisionScoreLevel("medium", "Soon."),
                     new DecisionScoreLevel("high", "Immediately."),
-                ]),
-            ],
+                ],
+                "How urgent is the ticket?"),
+            ])
+        {
+            State = state.RootElement,
+            Contents =
             [
                 new TextContent("Evaluate the ticket and the photo."),
                 new DataContent(Convert.FromBase64String(RedPixelPng), "image/png"),
                 new UriContent("https://example.com/photo.png", "image/png") { AdditionalProperties = new() { ["detail"] = "low" } },
-            ]);
+            ],
+        };
 
         DecisionResponse response = await client.GetDecisionAsync(request);
 
@@ -275,7 +280,7 @@ public class OpenAIDecisionClientTests
     [InlineData("\"The order arrived late.\"", """{ "type": "input_text", "text": "The order arrived late." },""")]
     [InlineData("[1,2]", """{ "type": "input_text", "text": "[1,2]" },""")]
     [InlineData("42", """{ "type": "input_text", "text": "42" },""")]
-    [InlineData("null", "")]
+    [InlineData("null", """{ "type": "input_text", "text": "null" },""")]
     public async Task GetDecisionAsync_MapsStateByJsonKind(string stateJson, string expectedStatePart)
     {
         string input = $$"""
@@ -296,7 +301,65 @@ public class OpenAIDecisionClientTests
         using JsonDocument state = JsonDocument.Parse(stateJson);
 
         DecisionResponse response = await client.GetDecisionAsync(
-            new DecisionRequest(state.RootElement, [new BinaryDecisionQuestion("q", "Is it?")], [new TextContent("input")]));
+            new DecisionRequest([new BinaryDecisionQuestion("q", "Is it?")]) { State = state.RootElement, Contents = [new TextContent("input")] });
+
+        Assert.Equal(1d, Assert.IsType<BinaryDecisionAnswer>(Assert.Single(response.Answers)).TrueProbability);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetDecisionAsync_NoStateOrContents_ThrowsWithoutCallingService(bool emptyContents)
+    {
+        StaticResponseHandler handler = new(HttpStatusCode.OK, """{ "answers": [] }""");
+        using HttpClient httpClient = new(handler);
+        using IDecisionClient client = CreateDecisionClient(httpClient, "gpt-6-luna");
+
+        DecisionRequest request = new([new BinaryDecisionQuestion("q", "Is it?")]);
+        if (emptyContents)
+        {
+            request.Contents = [];
+        }
+
+        await Assert.ThrowsAsync<ArgumentException>("request", () => client.GetDecisionAsync(request));
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData("""{ "status": "delivered" }""", false, """{ "type": "input_json", "data": [ { "status": "delivered" } ] }""")]
+    [InlineData("null", false, """{ "type": "input_text", "text": "null" }""")]
+    [InlineData(null, true, """{ "type": "input_text", "text": "input" }""")]
+    public async Task GetDecisionAsync_StateOnlyOrContentsOnly_SendsInput(string? stateJson, bool includeContents, string expectedPart)
+    {
+        string input = $$"""
+            {
+              "input": [ { "type": "message", "role": "user", "content": [ {{expectedPart}} ] } ],
+              "model": "gpt-6-luna",
+              "questions": [ { "type": "predicate", "instructions": [ { "type": "input_text", "text": "Is it?" } ], "name": "q" } ]
+            }
+            """;
+
+        const string Output = """
+            { "model": "gpt-6-luna", "answers": [ { "type": "predicate", "name": "q", "probability": 1.0 } ] }
+            """;
+
+        using VerbatimHttpHandler handler = new(input, Output);
+        using HttpClient httpClient = new(handler);
+        using IDecisionClient client = CreateDecisionClient(httpClient, "gpt-6-luna");
+
+        DecisionRequest request = new([new BinaryDecisionQuestion("q", "Is it?")]);
+        if (stateJson is not null)
+        {
+            using JsonDocument state = JsonDocument.Parse(stateJson);
+            request.State = state.RootElement;
+        }
+
+        if (includeContents)
+        {
+            request.Contents = [new TextContent("input")];
+        }
+
+        DecisionResponse response = await client.GetDecisionAsync(request);
 
         Assert.Equal(1d, Assert.IsType<BinaryDecisionAnswer>(Assert.Single(response.Answers)).TrueProbability);
     }
@@ -319,8 +382,8 @@ public class OpenAIDecisionClientTests
             client.GetDecisionAsync(Request([new BinaryDecisionQuestion("q", "Is it?")], [new DataContent(new byte[] { 1, 2, 3 }, "audio/wav")])));
 
         await Assert.ThrowsAsync<NotSupportedException>(() =>
-            client.GetDecisionAsync(Request([new ChoiceDecisionQuestion("q", "Which?",
-                [new DecisionCandidate("a", [new UriContent("https://example.com/a.png", "image/png")]), new DecisionCandidate("b", "B")])])));
+            client.GetDecisionAsync(Request([new ChoiceDecisionQuestion("q",
+                [new DecisionCandidate("a", [new UriContent("https://example.com/a.png", "image/png")]), new DecisionCandidate("b", "B")], "Which?")])));
     }
 
     [Theory]
@@ -344,7 +407,7 @@ public class OpenAIDecisionClientTests
         using IDecisionClient client = CreateDecisionClient(Output);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            client.GetDecisionAsync(Request([new ChoiceDecisionQuestion("q", "Which?", [new DecisionCandidate("a", "A"), new DecisionCandidate("b", "B")])])));
+            client.GetDecisionAsync(Request([new ChoiceDecisionQuestion("q", [new DecisionCandidate("a", "A"), new DecisionCandidate("b", "B")], "Which?")])));
     }
 
     [Theory]
@@ -388,7 +451,7 @@ public class OpenAIDecisionClientTests
         using IDecisionClient client = CreateDecisionClient(Output);
 
         DecisionResponse response = await client.GetDecisionAsync(
-            Request([new ChoiceDecisionQuestion("q", "Which?", [new DecisionCandidate("a", "A"), new DecisionCandidate("b", "B")])]));
+            Request([new ChoiceDecisionQuestion("q", [new DecisionCandidate("a", "A"), new DecisionCandidate("b", "B")], "Which?")]));
 
         var answer = Assert.IsType<ChoiceDecisionAnswer>(Assert.Single(response.Answers));
         Assert.Equal("c", answer.SelectedCandidateId);
@@ -405,7 +468,7 @@ public class OpenAIDecisionClientTests
         using IDecisionClient client = CreateDecisionClient(Output);
 
         DecisionResponse response = await client.GetDecisionAsync(
-            Request([new ScoreDecisionQuestion("q", "How much?", [new DecisionScoreLevel("low", "Low"), new DecisionScoreLevel("high", "High")])]));
+            Request([new ScoreDecisionQuestion("q", [new DecisionScoreLevel("low", "Low"), new DecisionScoreLevel("high", "High")], "How much?")]));
 
         var answer = Assert.IsType<ScoreDecisionAnswer>(Assert.Single(response.Answers));
         Assert.Equal(0d, answer.Score);
@@ -422,7 +485,7 @@ public class OpenAIDecisionClientTests
         using IDecisionClient client = CreateDecisionClient(Output);
 
         DecisionResponse response = await client.GetDecisionAsync(
-            Request([new ScoreDecisionQuestion("q", "How much?", [new DecisionScoreLevel("low", "Low"), new DecisionScoreLevel("high", "High")])]));
+            Request([new ScoreDecisionQuestion("q", [new DecisionScoreLevel("low", "Low"), new DecisionScoreLevel("high", "High")], "How much?")]));
 
         Assert.Equal(1d, Assert.IsType<ScoreDecisionAnswer>(Assert.Single(response.Answers)).Score);
     }
@@ -444,8 +507,8 @@ public class OpenAIDecisionClientTests
         Assert.IsType<ClientResultException>(ex.InnerException);
     }
 
-    private static DecisionRequest Request(IReadOnlyList<DecisionQuestion> questions, IReadOnlyList<AIContent>? contents = null) =>
-        new(null, questions, contents ?? [new TextContent("input")]);
+    private static DecisionRequest Request(IReadOnlyList<DecisionQuestion> questions, IList<AIContent>? contents = null) =>
+        new(questions) { Contents = contents ?? [new TextContent("input")] };
 
     private static IDecisionClient CreateDecisionClient(HttpClient httpClient, string? defaultModelId) =>
         new DecisionsClient(
@@ -462,7 +525,12 @@ public class OpenAIDecisionClientTests
 
     private sealed class StaticResponseHandler(HttpStatusCode statusCode, string output) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(statusCode) { Content = new StringContent(output, Encoding.UTF8, "application/json") });
+        public int CallCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult(new HttpResponseMessage(statusCode) { Content = new StringContent(output, Encoding.UTF8, "application/json") });
+        }
     }
 }

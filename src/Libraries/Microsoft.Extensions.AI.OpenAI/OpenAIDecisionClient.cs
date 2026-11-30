@@ -69,6 +69,11 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
     {
         _ = Throw.IfNull(request);
 
+        if (request.State is null && request.Contents.Count == 0)
+        {
+            Throw.ArgumentException(nameof(request), "The decision request must provide state, contents, or both.");
+        }
+
         DecisionCreationOptions creationOptions = ToOpenAICreationOptions(request, options);
 
         ClientResult<DecisionResource> result;
@@ -104,7 +109,8 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
         DecisionsUserMessageItem message = new();
         if (request.State is JsonElement state)
         {
-            // The service accepts only JSON objects as JSON input, so other state values are sent as text.
+            // The service accepts only JSON objects as JSON input, so strings are sent as their text and
+            // other state values, including an explicit JSON null, are sent as their raw JSON text.
             switch (state.ValueKind)
             {
                 case JsonValueKind.Object:
@@ -113,9 +119,6 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
 
                 case JsonValueKind.String:
                     message.Content.Add(new DecisionsInputTextContentPart(state.GetString()));
-                    break;
-
-                case JsonValueKind.Null or JsonValueKind.Undefined:
                     break;
 
                 default:
@@ -222,7 +225,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
         }
     }
 
-    private static void AddInstructions(IList<DecisionsInstructionsPart> target, IReadOnlyList<AIContent> instructions)
+    private static void AddInstructions(IList<DecisionsInstructionsPart> target, IList<AIContent> instructions)
     {
         foreach (AIContent content in instructions)
         {
@@ -231,7 +234,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
     }
 
     /// <summary>Appends a binary outcome description to the question instructions, since OpenAI predicates have no outcome descriptions.</summary>
-    private static void AddOutcomeDescription(IList<DecisionsInstructionsPart> target, string label, IReadOnlyList<AIContent>? description)
+    private static void AddOutcomeDescription(IList<DecisionsInstructionsPart> target, string label, IList<AIContent>? description)
     {
         if (description is not { Count: > 0 })
         {
@@ -243,7 +246,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
     }
 
     /// <summary>Converts a candidate or level description to text, since OpenAI supports only text descriptions.</summary>
-    private static string? ToDescriptionText(IReadOnlyList<AIContent> description)
+    private static string? ToDescriptionText(IList<AIContent> description)
     {
         if (description.Count == 0)
         {
