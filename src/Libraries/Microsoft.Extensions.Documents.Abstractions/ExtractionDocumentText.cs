@@ -108,14 +108,15 @@ internal static class ExtractionDocumentText
 
     private static void AppendText(StringBuilder builder, string? text)
     {
-        if (string.IsNullOrEmpty(text))
+        if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
+        // A fixed separator keeps the text, its offsets and any hashes of it identical on every platform.
         if (builder.Length > 0)
         {
-            _ = builder.Append(Environment.NewLine);
+            _ = builder.Append('\n');
         }
 
         _ = builder.Append(text);

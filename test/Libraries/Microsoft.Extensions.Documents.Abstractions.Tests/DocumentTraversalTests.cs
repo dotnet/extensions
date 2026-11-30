@@ -126,10 +126,14 @@ public class DocumentTraversalTests
         section.Elements.Add(new ExtractionDocumentImageElement(text: string.Empty));
         section.Elements.Add(new ExtractionDocumentTableElement(null, 0, 0));
         section.Elements.Add(Text(" "));
+        section.Elements.Add(Text("\r\n\t"));
+        section.Elements.Add(new ExtractionDocumentImageElement(text: "  "));
         section.Elements.Add(Text("value"));
+        section.Elements.Add(Text(" padded "));
         document.Sections.Add(section);
 
-        Assert.Equal(Join(" ", "value"), document.GetText());
+        Assert.Equal("value\n padded ", document.GetText());
+        Assert.Equal(string.Empty, section.Elements[4].GetText());
     }
 
     [Fact]
@@ -277,7 +281,7 @@ public class DocumentTraversalTests
 
     private static ExtractionDocumentTextElement Text(string value, string? role = null) => new(new TextContent(value), role);
 
-    private static string Join(params string[] blocks) => string.Join(Environment.NewLine, blocks);
+    private static string Join(params string[] blocks) => string.Join("\n", blocks);
 
     private static IEnumerable<(int row, int column)> Positions(ExtractionDocumentTableElement table)
     {

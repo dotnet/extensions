@@ -230,8 +230,8 @@ public class DocumentTableCellCollectionTests
         image.Text = "Corrected OCR 17 & 28";
         Assert.Equal("Corrected OCR 17 & 28", image.Text);
         Assert.Equal("A diagram, not its transcription.", image.AlternativeText);
-        image.AlternativeText = "Revised caption.";
-        Assert.Equal("Revised caption.", image.AlternativeText);
+        image.AlternativeText = "Revised description.";
+        Assert.Equal("Revised description.", image.AlternativeText);
         Assert.Equal("Corrected OCR 17 & 28", image.Text);
         Assert.Same(imagePayload, image.Content);
         Assert.Same(originalAsset, image.Source);

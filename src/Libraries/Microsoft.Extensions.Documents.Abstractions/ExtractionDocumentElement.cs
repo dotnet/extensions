@@ -156,13 +156,20 @@ public sealed class ExtractionDocumentImageElement : ExtractionDocumentElement
 
     /// <summary>Gets or sets OCR or transcription text associated with the image.</summary>
     /// <remarks>
-    /// Captions and descriptions belong in <see cref="AlternativeText"/> instead. Producers can place text that appears
+    /// A printed caption belongs in a separate <see cref="ExtractionDocumentTextElement"/> with the <c>caption</c> role,
+    /// and a description of the image belongs in <see cref="AlternativeText"/>. Producers can place text that appears
     /// inside a figure here rather than in separate text elements, so text-only consumers should read this value too.
     /// <see cref="ExtractionDocumentElement.GetText"/> returns this value after any local <see cref="TextContent"/> payload.
     /// </remarks>
     public string? Text { get; set; }
 
     /// <summary>Gets or sets the alternative text for the image.</summary>
+    /// <remarks>
+    /// Alternative text describes the image, for example accessibility text from the source or a model-generated
+    /// description. It isn't included in <see cref="ExtractionDocumentElement.GetText"/>. A caption printed in the
+    /// document is document text, so it belongs in a separate <see cref="ExtractionDocumentTextElement"/> with the
+    /// <c>caption</c> role rather than here.
+    /// </remarks>
     public string? AlternativeText { get; set; }
 
     /// <summary>Gets the image's <see cref="Text"/>.</summary>

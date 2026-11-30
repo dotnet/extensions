@@ -70,8 +70,10 @@ public sealed class ExtractionDocument
     /// Only <see cref="TextContent"/> payloads, image text and text from
     /// <see cref="ExtractionDocumentElement.GetAdditionalText"/> are read. Other payloads such as bytes or references,
     /// <see cref="ExtractionDocumentImageElement.AlternativeText"/>, metadata and native representations are excluded.
-    /// Elements are not filtered by role, so page headers and footers are included. Text is returned verbatim, without
-    /// converting formatted text, and non-empty text blocks are separated by <see cref="Environment.NewLine"/>.
+    /// Elements are not filtered by role, so page headers and footers are included. Each text block is returned
+    /// verbatim, without converting formatted text. Blocks that are empty or contain only white space are skipped, and
+    /// the remaining blocks are separated by a single line feed (<c>\n</c>) on every platform, so the result and offsets
+    /// into it don't depend on the operating system.
     /// </para>
     /// <para>
     /// Shared acyclic content is read at every occurrence. Cyclic section or table relationships and null entries are
