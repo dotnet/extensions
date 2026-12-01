@@ -96,7 +96,7 @@ public sealed class DecisionSemanticPipelineTests
         {
             using RecordingDecisionClient decisionClient = new()
             {
-                Failure = new DecisionClientException("decision provider failed", isTransient: false),
+                Failure = new TimeoutException("decision provider failed"),
             };
             CollectingWriter writer = new();
             using IngestionPipeline<string> pipeline = new(
