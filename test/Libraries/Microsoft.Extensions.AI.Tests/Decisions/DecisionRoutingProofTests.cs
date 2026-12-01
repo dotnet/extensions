@@ -131,7 +131,7 @@ public sealed class DecisionRoutingProofTests
             });
 
         Type exceptionType = failure == RouteResponseFailure.Provider
-            ? typeof(DecisionClientException)
+            ? typeof(TimeoutException)
             : typeof(InvalidOperationException);
         Exception exception = await Assert.ThrowsAsync(
             exceptionType,
@@ -221,7 +221,7 @@ public sealed class DecisionRoutingProofTests
             if (Failure == RouteResponseFailure.Provider)
             {
                 return Task.FromException<DecisionResponse>(
-                    new DecisionClientException("route provider failed", isTransient: true));
+                    new TimeoutException("route provider failed"));
             }
 
             if (cancellationToken.IsCancellationRequested)

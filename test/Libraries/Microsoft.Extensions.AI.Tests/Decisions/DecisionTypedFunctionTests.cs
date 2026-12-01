@@ -153,11 +153,11 @@ public sealed class DecisionTypedFunctionTests
     [Fact]
     public async Task AsAIFunction_PropagatesProviderAndCancellationFailures()
     {
-        DecisionClientException providerFailure = new("provider failed", isTransient: true);
+        TimeoutException providerFailure = new("provider failed");
         using SupportTicketDecisionClient failedClient = new() { Failure = providerFailure };
         AIFunction failedFunction = CreateDefinition().AsAIFunction<SupportTicket>(failedClient);
 
-        DecisionClientException actualProviderFailure = await Assert.ThrowsAsync<DecisionClientException>(
+        TimeoutException actualProviderFailure = await Assert.ThrowsAsync<TimeoutException>(
             () => failedFunction.InvokeAsync(CreateDecisionArguments()).AsTask());
         Assert.Same(providerFailure, actualProviderFailure);
 
@@ -290,11 +290,11 @@ public sealed class DecisionTypedFunctionTests
             () => cancelledFunction.InvokeAsync(CreateArguments(), cancellation.Token).AsTask());
         Assert.Equal(1, cancelledClient.CallCount);
 
-        DecisionClientException providerFailure = new("provider failed", isTransient: true);
+        TimeoutException providerFailure = new("provider failed");
         using SupportTicketDecisionClient failedClient = new() { Failure = providerFailure };
         AIFunction failedFunction = CreateFunction(new SupportTicketFunction(failedClient, CreateDefinition()).AnalyzeAsync);
 
-        DecisionClientException actualProviderFailure = await Assert.ThrowsAsync<DecisionClientException>(
+        TimeoutException actualProviderFailure = await Assert.ThrowsAsync<TimeoutException>(
             () => failedFunction.InvokeAsync(CreateArguments()).AsTask());
         Assert.Same(providerFailure, actualProviderFailure);
 
@@ -404,7 +404,7 @@ public sealed class DecisionTypedFunctionTests
     {
         public int CallCount { get; private set; }
 
-        public DecisionClientException? Failure { get; init; }
+        public Exception? Failure { get; init; }
 
         public ResponseMismatch Mismatch { get; init; }
 
