@@ -130,5 +130,5 @@ An `IDecisionClient` implementation:
 - Maps the request inputs (state and contents), instructions, and criteria to the provider's input format, and throws `NotSupportedException` for anything it can't represent.
 - Returns exactly one answer per question in request order, using `UnansweredDecisionAnswer` for questions that the provider declined or failed to answer.
 - Reports distributions using the requested candidate and level IDs, as the provider reported them. It doesn't need to fill in, reorder, or renormalize them.
-- Throws `DecisionClientException` for provider failures, setting `IsTransient` for failures that a caller can retry.
+- Lets provider and transport exceptions for whole-request failures propagate unchanged, consistent with `IChatClient` implementations.
 - Uses `DecisionOptions.RawRepresentationFactory` to let callers supply provider-specific request options.
