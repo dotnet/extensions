@@ -67,6 +67,11 @@ public class DecisionQuestionTests
         Assert.Throws<ArgumentException>(() => new BinaryDecisionQuestion("binary"));
         Assert.Throws<ArgumentException>(() => new BinaryDecisionQuestion("binary", trueDescription: "Only true"));
         Assert.ThrowsAny<ArgumentException>(() => new BinaryDecisionQuestion(" ", "Instructions"));
+        AIContent[] validInstructions = [new TextContent("Instructions")];
+        Assert.Equal("trueDescription", Assert.ThrowsAny<ArgumentException>(() => new BinaryDecisionQuestion("binary", "Instructions", trueDescription: "")).ParamName);
+        Assert.Equal("falseDescription", Assert.ThrowsAny<ArgumentException>(() => new BinaryDecisionQuestion("binary", "Instructions", falseDescription: "")).ParamName);
+        Assert.Equal("trueDescription", Assert.Throws<ArgumentException>(() => new BinaryDecisionQuestion("binary", validInstructions, trueDescription: [])).ParamName);
+        Assert.Equal("falseDescription", Assert.Throws<ArgumentException>(() => new BinaryDecisionQuestion("binary", validInstructions, falseDescription: [])).ParamName);
         Assert.Throws<ArgumentException>(() => new ChoiceDecisionQuestion("choice", [], "Pick"));
         Assert.Throws<ArgumentException>(() => new ChoiceDecisionQuestion("choice", [new("a", "A"), new("a", "Again")], "Pick"));
         Assert.Throws<ArgumentException>(() => new ScoreDecisionQuestion("score", [new("only", "Only")], "Rate"));
