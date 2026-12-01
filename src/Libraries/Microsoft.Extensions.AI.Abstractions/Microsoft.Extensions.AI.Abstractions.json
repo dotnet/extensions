@@ -1790,34 +1790,6 @@
       ]
     },
     {
-      "Type": "sealed class Microsoft.Extensions.AI.DecisionClientException : System.Exception",
-      "Stage": "Experimental",
-      "Methods": [
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionClientException.DecisionClientException();",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionClientException.DecisionClientException(string message);",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionClientException.DecisionClientException(string message, System.Exception innerException);",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionClientException.DecisionClientException(string message, bool isTransient, System.Exception? innerException = null);",
-          "Stage": "Experimental"
-        }
-      ],
-      "Properties": [
-        {
-          "Member": "bool Microsoft.Extensions.AI.DecisionClientException.IsTransient { get; }",
-          "Stage": "Experimental"
-        }
-      ]
-    },
-    {
       "Type": "static class Microsoft.Extensions.AI.DecisionClientExtensions",
       "Stage": "Experimental",
       "Methods": [
