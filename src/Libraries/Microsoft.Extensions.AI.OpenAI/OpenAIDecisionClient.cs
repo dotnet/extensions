@@ -76,15 +76,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
 
         DecisionCreationOptions creationOptions = ToOpenAICreationOptions(request, options);
 
-        ClientResult<DecisionResource> result;
-        try
-        {
-            result = await _decisionsClient.CreateDecisionAsync(creationOptions, cancellationToken).ConfigureAwait(false);
-        }
-        catch (ClientResultException ex)
-        {
-            throw new DecisionClientException(ex.Message, isTransient: IsTransient(ex.Status), ex);
-        }
+        ClientResult<DecisionResource> result = await _decisionsClient.CreateDecisionAsync(creationOptions, cancellationToken).ConfigureAwait(false);
 
         return FromOpenAIDecision(request, result.Value);
     }
@@ -94,9 +86,6 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
     {
         // Nothing to dispose. Implementation required for the IDecisionClient interface.
     }
-
-    /// <summary>Gets whether an HTTP status code represents a transient failure.</summary>
-    private static bool IsTransient(int status) => status is 0 or 408 or 429 or >= 500;
 
     /// <summary>Converts a <see cref="DecisionRequest"/> and <see cref="DecisionOptions"/> to an OpenAI <see cref="DecisionCreationOptions"/>.</summary>
     private DecisionCreationOptions ToOpenAICreationOptions(DecisionRequest request, DecisionOptions? options)

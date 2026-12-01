@@ -271,7 +271,7 @@ foreach (DecisionAnswer answer in response.Answers)
 record Order(string Status, int DaysLate);
 ```
 
-The state is serialized to JSON with `AIJsonUtilities.DefaultOptions`; for Native AOT, pass `JsonSerializerOptions` from a source-generated context. To send raw JSON state, set `DecisionRequest.State` to a `JsonElement`. A request must provide state, contents, or both; otherwise the client throws `ArgumentException`. JSON object state is sent as JSON input; strings are sent as their text, and other state values (arrays, numbers, booleans, or an explicit JSON `null`) are sent as their raw JSON text. Question instructions and request contents can include images (`DataContent` or `UriContent`).
+The state is serialized to JSON with `AIJsonUtilities.DefaultOptions`; for Native AOT, pass `JsonSerializerOptions` from a source-generated context. To send raw JSON state, set `DecisionRequest.State` to a `JsonElement`. A request must provide state, contents, or both; otherwise the client throws `ArgumentException`. JSON object state is sent as JSON input; strings are sent as their text, and other state values (arrays, numbers, booleans, or an explicit JSON `null`) are sent as their raw JSON text. Question instructions and request contents can include images (`DataContent` or `UriContent`). Service errors propagate as the OpenAI SDK's exceptions (such as `ClientResultException`), as with the other OpenAI clients.
 
 ### Dependency Injection
 

@@ -491,20 +491,18 @@ public class OpenAIDecisionClientTests
     }
 
     [Theory]
-    [InlineData((HttpStatusCode)429, true)]
-    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
-    [InlineData(HttpStatusCode.RequestTimeout, true)]
-    [InlineData(HttpStatusCode.BadRequest, false)]
-    [InlineData(HttpStatusCode.Unauthorized, false)]
-    public async Task GetDecisionAsync_ServiceError_ThrowsDecisionClientException(HttpStatusCode statusCode, bool isTransient)
+    [InlineData((HttpStatusCode)429)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    public async Task GetDecisionAsync_ServiceError_PropagatesClientResultException(HttpStatusCode statusCode)
     {
         using IDecisionClient client = CreateDecisionClient("""{ "error": { "message": "failure" } }""", statusCode: statusCode);
 
-        var ex = await Assert.ThrowsAsync<DecisionClientException>(() =>
+        var ex = await Assert.ThrowsAsync<ClientResultException>(() =>
             client.GetDecisionAsync(Request([new BinaryDecisionQuestion("q", "Is it?")])));
 
-        Assert.Equal(isTransient, ex.IsTransient);
-        Assert.IsType<ClientResultException>(ex.InnerException);
+        Assert.Equal((int)statusCode, ex.Status);
     }
 
     private static DecisionRequest Request(IReadOnlyList<DecisionQuestion> questions, IList<AIContent>? contents = null) =>
