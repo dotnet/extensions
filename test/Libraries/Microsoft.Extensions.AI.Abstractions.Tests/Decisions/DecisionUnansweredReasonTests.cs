@@ -13,6 +13,7 @@ public class DecisionUnansweredReasonTests
     {
         DecisionUnansweredReason custom = new("Provider_Filter");
         Assert.Equal(new DecisionUnansweredReason("provider_filter"), custom);
+        Assert.Equal(new DecisionUnansweredReason("provider_filter").GetHashCode(), custom.GetHashCode());
         Assert.True(custom != DecisionUnansweredReason.Refusal);
         Assert.Equal("refusal", DecisionUnansweredReason.Refusal.ToString());
         Assert.Equal("refusal", default(DecisionUnansweredReason).Value);
