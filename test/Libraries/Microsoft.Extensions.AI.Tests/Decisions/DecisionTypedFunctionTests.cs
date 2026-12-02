@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
@@ -70,6 +71,44 @@ public sealed class DecisionTypedFunctionTests
         Assert.Equal(0, client.DisposeCount);
 
         client.Dispose();
+    }
+
+    [Fact]
+    public void AsAIFunction_StateSchemaMatchesNonNullableParameterSchema()
+    {
+        using SupportTicketDecisionClient client = new();
+        AIFunction decisionFunction = CreateDefinition().AsAIFunction<TriageTicket>(client);
+        AIFunction handWritten = AIFunctionFactory.Create(
+            (TriageTicket ticket) => ticket.Message,
+            new AIFunctionFactoryOptions { SerializerOptions = DecisionTypedFunctionJsonContext.Default.Options });
+
+        JsonObject stateSchema = GetParameterSchema(decisionFunction, "state");
+        JsonObject ticketSchema = GetParameterSchema(handWritten, "ticket");
+
+        Assert.Equal("object", stateSchema["type"]!.GetValue<string>());
+        JsonObject properties = stateSchema["properties"]!.AsObject();
+        Assert.Equal("string", properties["message"]!["type"]!.GetValue<string>());
+        Assert.Equal("[\"string\",\"null\"]", properties["notes"]!["type"]!.ToJsonString());
+        Assert.Equal(ticketSchema.ToJsonString(), stateSchema.ToJsonString());
+
+        static JsonObject GetParameterSchema(AIFunction function, string name)
+        {
+            JsonObject schema = JsonNode.Parse(function.JsonSchema.GetProperty("properties").GetProperty(name).GetRawText())!.AsObject();
+            _ = schema.Remove("description");
+            return schema;
+        }
+    }
+
+    [Fact]
+    public async Task AsAIFunction_SendsJsonNullStateArgumentAsJsonNullState()
+    {
+        using SupportTicketDecisionClient client = new();
+        AIFunction function = CreateDefinition().AsAIFunction<SupportTicket>(client);
+        using JsonDocument jsonNull = JsonDocument.Parse("null");
+
+        _ = await function.InvokeAsync(new() { ["state"] = jsonNull.RootElement.Clone() });
+
+        Assert.Equal(JsonValueKind.Null, client.LastRequest!.State!.Value.ValueKind);
     }
 
     [Fact]
@@ -498,6 +537,8 @@ public sealed class DecisionTypedFunctionTests
 
     internal sealed record SupportTicket(string Message);
 
+    internal sealed record TriageTicket(string Message, string? Notes, int Priority);
+
     internal enum TicketCategory
     {
         [Description("Payment, invoice, or charge concerns.")]
@@ -524,6 +565,7 @@ public sealed class DecisionTypedFunctionTests
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(DecisionTypedFunctionTests.SupportTicket))]
+[JsonSerializable(typeof(DecisionTypedFunctionTests.TriageTicket))]
 [JsonSerializable(typeof(DecisionTypedFunctionTests.TicketCategory))]
 [JsonSerializable(typeof(DecisionTypedFunctionTests.TicketAnalysis))]
 [JsonSerializable(typeof(DecisionTypedFunctionTests.MetadataOnlyToolResult))]
