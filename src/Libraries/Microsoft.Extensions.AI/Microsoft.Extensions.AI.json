@@ -480,21 +480,21 @@
       ]
     },
     {
-      "Type": "sealed class Microsoft.Extensions.AI.DecisionResponse<TResult>",
+      "Type": "sealed class Microsoft.Extensions.AI.DecisionResponse<TResult> : Microsoft.Extensions.AI.DecisionResponse",
+      "Stage": "Experimental",
+      "Properties": [
+        {
+          "Member": "TResult Microsoft.Extensions.AI.DecisionResponse<TResult>.Result { get; }",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "static class Microsoft.Extensions.AI.DecisionResponseExtensions",
       "Stage": "Experimental",
       "Methods": [
         {
-          "Member": "System.Collections.Generic.IReadOnlyDictionary<TEnum, double> Microsoft.Extensions.AI.DecisionResponse<TResult>.GetDistribution<TEnum>(System.Linq.Expressions.Expression<System.Func<TResult, TEnum>> selector);",
-          "Stage": "Experimental"
-        }
-      ],
-      "Properties": [
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionResponse Microsoft.Extensions.AI.DecisionResponse<TResult>.Response { get; }",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "TResult Microsoft.Extensions.AI.DecisionResponse<TResult>.Result { get; }",
+          "Member": "static System.Collections.Generic.IReadOnlyDictionary<TEnum, double> Microsoft.Extensions.AI.DecisionResponseExtensions.GetChoiceDistribution<TResult, TEnum>(this Microsoft.Extensions.AI.DecisionResponse<TResult> response, System.Linq.Expressions.Expression<System.Func<TResult, TEnum>> selector);",
           "Stage": "Experimental"
         }
       ]

@@ -63,13 +63,13 @@ DecisionResponse<TicketDecision> withImage = await client.GetDecisionAsync(
     contents: [new DataContent(screenshotBytes, "image/png")]);
 
 TicketDecision decision = response.Result;
-IReadOnlyDictionary<TicketCategory, double> categories = response.GetDistribution(result => result.Category);
-DecisionResponse untyped = response.Response;
+IReadOnlyDictionary<TicketCategory, double> categories = response.GetChoiceDistribution(result => result.Category);
+string? modelId = response.ModelId;
 ```
 
 State passed as a .NET object is serialized with the definition's `SerializerOptions`, so for Native AOT the state type must be in the same source-generated context as the result (for example, `TicketJsonContext.Default.Options`). For full control, serialize the state yourself with `JsonSerializer.SerializeToElement(state, typeInfo)` and pass the `JsonElement`. `AIContent` and sequences of `AIContent` can't be used as state; pass them through the `contents` parameter. The typed overloads always send state. To evaluate content without state, create a `DecisionRequest` from `definition.Questions`, set its `Contents`, call the untyped `IDecisionClient.GetDecisionAsync`, and map the answers with `Bind` as shown in [Binding untyped responses](#binding-untyped-responses).
 
-`DecisionResponse<TResult>.Response` exposes the underlying `DecisionResponse`, including `ModelId`, `Usage`, and the raw answers. `GetDistribution` maps a choice question's distribution to enum values.
+`DecisionResponse<TResult>` derives from `DecisionResponse`, so the raw answers, `ModelId`, `Usage`, `RawRepresentation`, and `AdditionalProperties` are available alongside `Result`. The `GetChoiceDistribution` extension method maps a choice question's distribution to enum values.
 
 ## Unanswered questions
 
@@ -126,6 +126,13 @@ DecisionDefinition<TicketDecision> definition = DecisionDefinition<TicketDecisio
     TicketJsonContext.Default.Options);
 
 AIFunction evaluate = definition.AsAIFunction<SupportTicket>(decisionClient);
+```
+
+The function is named `EvaluateDecision` by default. When a chat request offers more than one decision function, give each a distinct `AIFunctionFactoryOptions.Name`, because function-invoking clients dispatch a call to the first function whose name matches:
+
+```csharp
+AIFunction triage = triageDefinition.AsAIFunction<SupportTicket>(decisionClient, new() { Name = "TriageTicket" });
+AIFunction escalation = escalationDefinition.AsAIFunction<SupportTicket>(decisionClient, new() { Name = "AssessEscalation" });
 ```
 
 The function serializes the state with the definition's `SerializerOptions`, the same as `GetDecisionAsync`, so those options must contain contracts for both the state and result types.
