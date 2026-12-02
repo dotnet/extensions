@@ -99,6 +99,7 @@ public static class DecisionClientTypedExtensions
         DecisionOptions? options,
         CancellationToken cancellationToken)
     {
+        ThrowIfContentState(state);
         JsonElement stateJson = JsonSerializer.SerializeToElement(state, stateTypeInfo);
         return GetDecisionCoreAsync(client, CreateRequest(stateJson, definition, contents), definition, options, cancellationToken);
     }

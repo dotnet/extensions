@@ -470,6 +470,58 @@ public class DecisionDefinitionTests
     }
 
     [Fact]
+    public void Create_RejectsPropertiesIgnoredByTheJsonContract()
+    {
+        Assert.Throws<ArgumentException>("selector", () => DecisionDefinition<IgnoredConstructorResult>.Create(
+            builder => builder.BinaryProbability(result => result.Probability),
+            DecisionTestJsonContext.Default.Options));
+
+        Assert.Throws<ArgumentException>("selector", () => DecisionDefinition<IgnoredSettableResult>.Create(
+            builder => builder.BinaryProbability(result => result.Probability),
+            DecisionTestJsonContext.Default.Options));
+    }
+
+    [Fact]
+    public void Create_RejectsGetOnlyPropertyWhenSerializerUsesParameterlessConstructor()
+    {
+        Assert.Throws<ArgumentException>("selector", () => DecisionDefinition<AmbiguousConstructorResult>.Create(
+            builder => builder.BinaryProbability(result => result.Probability),
+            DecisionTestJsonContext.Default.Options));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.25)]
+    public async Task Create_UsesJsonConstructorForGetOnlyProperties(double answer)
+    {
+        DecisionDefinition<AttributedConstructorResult> definition = DecisionDefinition<AttributedConstructorResult>.Create(
+            builder => builder.BinaryProbability(result => result.Probability),
+            DecisionTestJsonContext.Default.Options);
+        Assert.Equal("JSON constructor description.", GetInstructions(definition.Questions[0]));
+
+        using RecordingDecisionClient client = new(request => new DecisionResponse([new BinaryDecisionAnswer(request.Questions[0].Id, answer)]));
+        DecisionResponse<AttributedConstructorResult> response = await client.GetDecisionAsync(RequestState, definition);
+
+        Assert.Equal(answer, response.Result.Probability);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.25)]
+    public async Task Create_AcceptsInheritedGetOnlyPropertyBoundByDerivedConstructor(double answer)
+    {
+        DecisionDefinition<DerivedConstructorResult> definition = DecisionDefinition<DerivedConstructorResult>.Create(
+            builder => builder.BinaryProbability(result => result.Probability),
+            DecisionTestJsonContext.Default.Options);
+        Assert.Equal("Derived constructor description.", GetInstructions(definition.Questions[0]));
+
+        using RecordingDecisionClient client = new(request => new DecisionResponse([new BinaryDecisionAnswer(request.Questions[0].Id, answer)]));
+        DecisionResponse<DerivedConstructorResult> response = await client.GetDecisionAsync(RequestState, definition);
+
+        Assert.Equal(answer, response.Result.Probability);
+    }
+
+    [Fact]
     public void Create_UsesPropertyDescriptionAndExplicitInstructionPrecedence()
     {
         DecisionDefinition<PropertyDescriptionResult> propertyDefinition = DecisionDefinition<PropertyDescriptionResult>.Create(
@@ -782,6 +834,79 @@ public class DecisionDefinitionTests
         public double Probability { get; }
     }
 
+    internal sealed class IgnoredConstructorResult
+    {
+        public IgnoredConstructorResult(double probability)
+        {
+            Probability = probability;
+        }
+
+        [JsonIgnore]
+        public double Probability { get; }
+
+        public double Other { get; set; }
+    }
+
+    internal sealed class IgnoredSettableResult
+    {
+        [JsonIgnore]
+        public double Probability { get; set; }
+
+        public double Other { get; set; }
+    }
+
+    internal sealed class AmbiguousConstructorResult
+    {
+        public AmbiguousConstructorResult()
+        {
+        }
+
+        public AmbiguousConstructorResult(double probability)
+        {
+            Probability = probability;
+        }
+
+        public double Probability { get; }
+    }
+
+    internal sealed class AttributedConstructorResult
+    {
+        public AttributedConstructorResult([Description("Unused constructor description.")] double probability, string label)
+        {
+            Probability = probability;
+            Label = label;
+        }
+
+        [JsonConstructor]
+        public AttributedConstructorResult([Description("JSON constructor description.")] double probability)
+        {
+            Probability = probability;
+            Label = string.Empty;
+        }
+
+        public double Probability { get; }
+
+        public string Label { get; }
+    }
+
+    internal class ConstructorResultBase
+    {
+        protected ConstructorResultBase(double probability)
+        {
+            Probability = probability;
+        }
+
+        public double Probability { get; }
+    }
+
+    internal sealed class DerivedConstructorResult : ConstructorResultBase
+    {
+        public DerivedConstructorResult([Description("Derived constructor description.")] double probability)
+            : base(probability)
+        {
+        }
+    }
+
     internal sealed class RequiredUnmappedResult
     {
         public double Probability { get; set; }
@@ -898,6 +1023,11 @@ public class DecisionDefinitionTests
 [JsonSerializable(typeof(DecisionDefinitionTests.PropertyDescriptionResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.JsonNamedResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.ReadOnlyResult))]
+[JsonSerializable(typeof(DecisionDefinitionTests.IgnoredConstructorResult))]
+[JsonSerializable(typeof(DecisionDefinitionTests.IgnoredSettableResult))]
+[JsonSerializable(typeof(DecisionDefinitionTests.AmbiguousConstructorResult))]
+[JsonSerializable(typeof(DecisionDefinitionTests.AttributedConstructorResult))]
+[JsonSerializable(typeof(DecisionDefinitionTests.DerivedConstructorResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.RequiredUnmappedResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.CustomEnumResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.PropertyConverterResult))]
