@@ -124,8 +124,11 @@ public sealed class DecisionDefinition<TResult>
         JsonTypeInfo<TState> stateTypeInfo = GetStateTypeInfo<TState>();
         DecisionFunctionInvoker<TState> invoker = new(client, this, stateTypeInfo, decisionOptions?.Clone());
 
+        // DisallowNull on the invoker's state parameter keeps AIFunctionFactory from reporting the unconstrained TState
+        // (and the reference-type properties under it) as nullable in the schema. It only affects the schema: a JSON null
+        // argument still binds to null and reaches the provider as JSON null state, hence the suppression below.
         return AIFunctionFactory.Create(
-            invoker.InvokeAsync,
+            invoker.InvokeAsync!,
             GetFunctionOptions(functionOptions, SerializerOptions));
     }
 
@@ -724,7 +727,7 @@ public sealed class DecisionDefinition<TResult>
         [AIFunctionName("EvaluateDecision")]
         [Description("Evaluate the declared decision for one application state.")]
         public async Task<TResult> InvokeAsync(
-            [Description("The application state for the declared decision.")] TState state,
+            [Description("The application state for the declared decision.")][DisallowNull] TState state,
             CancellationToken cancellationToken)
         {
             DecisionResponse<TResult> response = await DecisionClientTypedExtensions.GetDecisionCoreAsync(
