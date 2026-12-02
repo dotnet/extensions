@@ -204,6 +204,21 @@ public sealed class DecisionTypedFunctionTests
     }
 
     [Fact]
+    public async Task AsAIFunction_RejectsContentState()
+    {
+        using SupportTicketDecisionClient client = new();
+        DecisionDefinition<TicketAnalysis> definition = CreateDefinition();
+
+        Assert.Throws<ArgumentException>("TState", () => definition.AsAIFunction<TextContent>(client));
+        Assert.Throws<ArgumentException>("TState", () => definition.AsAIFunction<List<AIContent>>(client));
+        Assert.Throws<ArgumentException>("TState", () => definition.AsAIFunction<IEnumerable<AIContent>>(client));
+
+        AIFunction function = definition.AsAIFunction<object>(client);
+        await Assert.ThrowsAsync<ArgumentException>("state", () => function.InvokeAsync(new() { ["state"] = new TextContent("content") }).AsTask());
+        Assert.Equal(0, client.CallCount);
+    }
+
+    [Fact]
     public async Task AsAIFunction_CanBeRegisteredPerScopeWithOneClientResolution()
     {
         using SupportTicketDecisionClient client = new();
@@ -513,6 +528,7 @@ public sealed class DecisionTypedFunctionTests
 [JsonSerializable(typeof(DecisionTypedFunctionTests.TicketAnalysis))]
 [JsonSerializable(typeof(DecisionTypedFunctionTests.MetadataOnlyToolResult))]
 [JsonSerializable(typeof(UsageDetails))]
+[JsonSerializable(typeof(object))]
 internal sealed partial class DecisionTypedFunctionJsonContext : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(
