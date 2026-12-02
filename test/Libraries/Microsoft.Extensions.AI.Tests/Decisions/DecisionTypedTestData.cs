@@ -125,14 +125,6 @@ internal static class DecisionTypedTestData
         return response;
     }
 
-    internal static DecisionResponse CreateMixedResponse() =>
-        new(
-        [
-            new BinaryDecisionAnswer("binary", 0.75),
-            new ChoiceDecisionAnswer("choice", "blue|candidate", [new("red|candidate", 0.2), new("blue|candidate", 0.5), new("green|candidate", 0.3)]),
-            new ScoreDecisionAnswer("score", 1.6, [new("low", 0.1), new("medium", 0.2), new("high", 0.7)]),
-        ]);
-
     internal enum Classification
     {
         Approved,
@@ -292,14 +284,6 @@ internal static class DecisionTypedTestData
     internal sealed class MaskedGetterResult
     {
         public double Probability { get; set; }
-    }
-
-    internal sealed class DecisionResult
-    {
-        public bool Approved { get; set; }
-        public string? Selected { get; set; }
-        public double Score { get; set; }
-        public double ExpectedScore { get; set; }
     }
 
     internal sealed class ConfiguredResult

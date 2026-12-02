@@ -15,6 +15,44 @@ namespace Microsoft.Extensions.AI;
 public class DecisionDefinitionTests
 {
     [Fact]
+    public void EnumDefinition_PreservesExactIdsAndRejectsInvalidMappings()
+    {
+        DecisionEnumDefinition<Classification> definition = new(
+        [
+            new(Classification.Approved, "approve|v1", "Approve the request"),
+            new(Classification.Rejected, "reject|v1", "Reject the request"),
+        ]);
+
+        Assert.Equal(["approve|v1", "reject|v1"], definition.Candidates.Select(static c => c.Id));
+        Assert.Equal(Classification.Approved, definition.Parse("approve|v1"));
+        Assert.Throws<InvalidOperationException>(() => definition.Parse("approve"));
+        Assert.Throws<ArgumentException>(() => new DecisionEnumDefinition<Classification>([]));
+        Assert.Throws<ArgumentException>(() => new DecisionEnumDefinition<Classification>(
+        [
+            new(Classification.Approved, "one", "One"),
+            new(Classification.Approved, "two", "Two"),
+        ]));
+        Assert.Throws<ArgumentException>(() => new DecisionEnumDefinition<Classification>(
+        [
+            new(Classification.Approved, "duplicate", "One"),
+            new(Classification.Rejected, "duplicate", "Two"),
+        ]));
+
+        ChoiceDecisionQuestion question = definition.CreateQuestion("classification", "Classify the request.");
+        Assert.Equal("classification", question.Id);
+        Assert.Equal("Classify the request.", Assert.IsType<TextContent>(Assert.Single(question.Instructions)).Text);
+        Assert.Equal(["approve|v1", "reject|v1"], question.Candidates.Select(static c => c.Id));
+
+        DecisionResponse response = new(
+        [
+            new ChoiceDecisionAnswer("classification", "reject|v1", [new("approve|v1", 0.25), new("reject|v1", 0.75)]),
+        ]);
+
+        ChoiceDecisionAnswer answer = Assert.IsType<ChoiceDecisionAnswer>(response.GetAnswer("classification"));
+        Assert.Equal(Classification.Rejected, definition.Parse(answer.SelectedCandidateId));
+    }
+
+    [Fact]
     public void Create_UsesExplicitDeclarationsAndMetadataDescriptions()
     {
         DecisionDefinition<TypedDecisionResult> definition = DecisionDefinition<TypedDecisionResult>.Create(
