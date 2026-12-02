@@ -229,10 +229,37 @@ public class DecisionDefinitionTests
         contents.Clear();
         Assert.Equal(2, client.LastRequest.Contents.Count);
 
-        await Assert.ThrowsAsync<ArgumentException>("state", () => client.GetDecisionAsync(default, definition));
-        await Assert.ThrowsAsync<ArgumentException>("contents", () => client.GetDecisionAsync(state, definition, [null!]));
-        await Assert.ThrowsAsync<ArgumentException>("contents", () => client.GetDecisionAsync(new TypedDecisionState("x"), definition, [null!]));
+        await Assert.ThrowsAsync<ArgumentException>("value", () => client.GetDecisionAsync(default, definition));
+        await Assert.ThrowsAsync<ArgumentException>("value", () => client.GetDecisionAsync(state, definition, [null!]));
+        await Assert.ThrowsAsync<ArgumentException>("value", () => client.GetDecisionAsync(new TypedDecisionState("x"), definition, [null!]));
         Assert.Equal(2, client.CallCount);
+    }
+
+    [Fact]
+    public async Task GetDecisionAsync_SendsJsonNullState()
+    {
+        DecisionDefinition<TypedDecisionResult> definition = CreateTypedDefinition();
+        using RecordingDecisionClient client = new(request => CreateTypedDefinitionResponse(request));
+
+        using (JsonDocument document = JsonDocument.Parse("null"))
+        {
+            _ = await client.GetDecisionAsync(document.RootElement, definition);
+            AssertJsonNullState(client.LastRequest!);
+        }
+
+        _ = await client.GetDecisionAsync((string?)null, definition);
+        AssertJsonNullState(client.LastRequest!);
+
+        _ = await client.GetDecisionAsync<JsonElement?, TypedDecisionResult>(null, definition);
+        AssertJsonNullState(client.LastRequest!);
+
+        Assert.Equal(3, client.CallCount);
+
+        static void AssertJsonNullState(DecisionRequest request)
+        {
+            Assert.True(request.State.HasValue);
+            Assert.Equal(JsonValueKind.Null, request.State.Value.ValueKind);
+        }
     }
 
     [Fact]
@@ -1035,6 +1062,7 @@ public class DecisionDefinitionTests
 [JsonSerializable(typeof(DecisionDefinitionTests.PropertyConverterResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.MaskedGetterResult))]
 [JsonSerializable(typeof(DecisionDefinitionTests.PropertyConfiguredResult))]
+[JsonSerializable(typeof(JsonElement?))]
 internal sealed partial class DecisionTestJsonContext : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(

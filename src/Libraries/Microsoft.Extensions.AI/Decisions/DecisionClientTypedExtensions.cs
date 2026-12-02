@@ -104,25 +104,12 @@ public static class DecisionClientTypedExtensions
         return GetDecisionCoreAsync(client, CreateRequest(stateJson, definition, contents), definition, options, cancellationToken);
     }
 
-    private static DecisionRequest CreateRequest<TResult>(JsonElement state, DecisionDefinition<TResult> definition, IEnumerable<AIContent>? contents)
-    {
-        if (state.ValueKind == JsonValueKind.Undefined)
-        {
-            Throw.ArgumentException(nameof(state), "State must be explicit JSON.");
-        }
-
-        AIContent[]? contentsCopy = contents?.ToArray();
-        if (contentsCopy is not null && Array.Exists(contentsCopy, static content => content is null))
-        {
-            Throw.ArgumentException(nameof(contents), "Content items must not be null.");
-        }
-
-        return new DecisionRequest(definition.Questions)
+    private static DecisionRequest CreateRequest<TResult>(JsonElement state, DecisionDefinition<TResult> definition, IEnumerable<AIContent>? contents) =>
+        new(definition.Questions)
         {
             State = state,
-            Contents = contentsCopy,
+            Contents = contents as IList<AIContent> ?? contents?.ToArray(),
         };
-    }
 
     private static void ThrowIfContentState<TState>(TState state)
     {
