@@ -93,8 +93,15 @@ public sealed class DecisionDefinition<TResult>
     /// <param name="decisionOptions">Optional decision options. They are copied now and cloned for each invocation.</param>
     /// <returns>A function whose only input is <typeparamref name="TState"/> and whose result is <typeparamref name="TResult"/>.</returns>
     /// <remarks>
+    /// <para>
     /// The state is serialized using <see cref="SerializerOptions"/>, which must contain a contract for <typeparamref name="TState"/>.
     /// For Native AOT, create the definition with options from a source-generated context that includes both the state and result types.
+    /// </para>
+    /// <para>
+    /// The function is named <c>EvaluateDecision</c> unless <see cref="AIFunctionFactoryOptions.Name"/> is set. When several decision
+    /// functions are offered in the same request, give each a distinct <see cref="AIFunctionFactoryOptions.Name"/>: function-invoking
+    /// clients dispatch a call to the first function whose name matches.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="client"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
@@ -209,7 +216,7 @@ public sealed class DecisionDefinition<TResult>
         return new DecisionResponse<TResult>(result, response, this);
     }
 
-    internal IReadOnlyDictionary<TEnum, double> GetDistribution<TEnum>(
+    internal IReadOnlyDictionary<TEnum, double> GetChoiceDistribution<TEnum>(
         DecisionResponse response,
         Expression<Func<TResult, TEnum>> selector)
         where TEnum : struct, Enum
@@ -713,7 +720,7 @@ public sealed class DecisionDefinition<TResult>
         JsonTypeInfo<TState> stateTypeInfo,
         DecisionOptions? decisionOptions)
     {
-        [DisplayName("evaluate_decision")]
+        [AIFunctionName("EvaluateDecision")]
         [Description("Evaluate the declared decision for one application state.")]
         public async Task<TResult> InvokeAsync(
             [Description("The application state for the declared decision.")] TState state,

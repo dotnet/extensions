@@ -51,7 +51,7 @@ public sealed class DecisionTypedFunctionTests
         SupportTicketDecisionClient client = new();
         AIFunction function = CreateDefinition().AsAIFunction<SupportTicket>(client);
 
-        Assert.Equal("evaluate_decision", function.Name);
+        Assert.Equal("EvaluateDecision", function.Name);
         Assert.Equal("Evaluate the declared decision for one application state.", function.Description);
         JsonElement properties = function.JsonSchema.GetProperty("properties");
         Assert.Equal(["state"], properties.EnumerateObject().Select(static property => property.Name));
@@ -396,7 +396,7 @@ public sealed class DecisionTypedFunctionTests
                 JsonSerializer.SerializeToElement(ticket, DecisionTypedFunctionJsonContext.Default.SupportTicket),
                 definition,
                 cancellationToken: cancellationToken);
-            record?.Invoke(response.Response);
+            record?.Invoke(response);
             return response.Result;
         }
 
@@ -410,8 +410,8 @@ public sealed class DecisionTypedFunctionTests
                 JsonSerializer.SerializeToElement(ticket, DecisionTypedFunctionJsonContext.Default.SupportTicket),
                 definition,
                 cancellationToken: cancellationToken);
-            record?.Invoke(response.Response);
-            return new(response.Result, response.Response.ModelId, response.Response.Usage);
+            record?.Invoke(response);
+            return new(response.Result, response.ModelId, response.Usage);
         }
     }
 

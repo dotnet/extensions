@@ -175,8 +175,8 @@ public class DecisionDefinitionTests
         Assert.Equal(TicketCategory.Technical, response.Result.Category);
         Assert.Equal(0.25, response.Result.RefundRequestProbability);
         Assert.Equal(1.6, response.Result.Satisfaction);
-        Assert.Equal("test-model", response.Response.ModelId);
-        Assert.Equal(3, response.Response.Answers.Count);
+        Assert.Equal("test-model", response.ModelId);
+        Assert.Equal(3, response.Answers.Count);
         Assert.Equal(
             new Dictionary<TicketCategory, double>
             {
@@ -184,8 +184,10 @@ public class DecisionDefinitionTests
                 [TicketCategory.Technical] = 0.5,
                 [TicketCategory.Account] = 0.3,
             },
-            response.GetDistribution(result => result.Category));
-        Assert.Throws<ArgumentException>("selector", () => response.GetDistribution(result => result.Nested.Category));
+            response.GetChoiceDistribution(result => result.Category));
+        Assert.Throws<ArgumentException>("selector", () => response.GetChoiceDistribution(result => result.Nested.Category));
+        Assert.Throws<ArgumentNullException>("response", () => ((DecisionResponse<TypedDecisionResult>)null!).GetChoiceDistribution(result => result.Category));
+        Assert.Throws<ArgumentNullException>("selector", () => response.GetChoiceDistribution<TypedDecisionResult, TicketCategory>(null!));
     }
 
     [Fact]
@@ -438,7 +440,7 @@ public class DecisionDefinitionTests
             expectedDefinition);
 
         Assert.Equal(1.6, expectedResponse.Result.Satisfaction, precision: 12);
-        Assert.Null(((ScoreDecisionAnswer)expectedResponse.Response.Answers[2]).Score);
+        Assert.Null(((ScoreDecisionAnswer)expectedResponse.Answers[2]).Score);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetDecisionAsync(
             new TypedDecisionState("request"),
@@ -628,7 +630,7 @@ public class DecisionDefinitionTests
         Assert.Equal(zero ? 0 : 0.25, response.Result.Probability);
         Assert.Equal(zero ? 0 : 1.6, response.Result.NativeScore, precision: 12);
         Assert.Equal(zero ? 0 : 1.6, response.Result.ExpectedScore, precision: 12);
-        Assert.Equal(3, response.Response.Answers.Count);
+        Assert.Equal(3, response.Answers.Count);
     }
 
     [Theory]

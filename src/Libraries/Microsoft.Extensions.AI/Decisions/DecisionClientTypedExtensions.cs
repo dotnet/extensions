@@ -26,7 +26,7 @@ public static class DecisionClientTypedExtensions
     /// <param name="contents">Optional content evaluated together with <paramref name="state"/>.</param>
     /// <param name="options">Optional request options.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/> to monitor for cancellation requests.</param>
-    /// <returns>The typed result and the decision response it was bound from.</returns>
+    /// <returns>The decision response and the typed result bound from its answers.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="client"/> or <paramref name="definition"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="state"/> has <see cref="JsonValueKind.Undefined"/> kind, or <paramref name="contents"/> contains a <see langword="null"/> item.
@@ -56,7 +56,7 @@ public static class DecisionClientTypedExtensions
     /// <param name="contents">Optional content evaluated together with <paramref name="state"/>.</param>
     /// <param name="options">Optional request options.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/> to monitor for cancellation requests.</param>
-    /// <returns>The typed result and the decision response it was bound from.</returns>
+    /// <returns>The decision response and the typed result bound from its answers.</returns>
     /// <remarks>
     /// <para>
     /// <paramref name="state"/> is serialized using <see cref="DecisionDefinition{TResult}.SerializerOptions"/>, which default to
