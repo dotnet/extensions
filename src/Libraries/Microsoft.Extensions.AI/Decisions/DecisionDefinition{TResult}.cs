@@ -494,12 +494,13 @@ public sealed class DecisionDefinition<TResult>
             foreach (TEnum value in enumValues)
             {
                 JsonElement serialized = JsonSerializer.SerializeToElement(value, enumTypeInfo);
-                if (serialized.ValueKind != JsonValueKind.String || serialized.GetString() is not string id)
+                if (serialized.ValueKind != JsonValueKind.String)
                 {
                     throw new NotSupportedException(
                         $"Enum type '{typeof(TEnum)}' must use string JSON serialization for decision choices.");
                 }
 
+                string id = serialized.GetString()!;
                 string enumName = Enum.GetName(typeof(TEnum), value)!;
                 string description = typeof(TEnum).GetField(enumName)?.GetCustomAttribute<DescriptionAttribute>()?.Description ?? enumName;
                 values.Add(new DecisionEnumValue<TEnum>(value, id, description));
