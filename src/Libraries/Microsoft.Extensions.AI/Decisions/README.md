@@ -67,7 +67,7 @@ IReadOnlyDictionary<TicketCategory, double> categories = response.GetChoiceDistr
 string? modelId = response.ModelId;
 ```
 
-State passed as a .NET object is serialized with the definition's `SerializerOptions`, so for Native AOT the state type must be in the same source-generated context as the result (for example, `TicketJsonContext.Default.Options`). For full control, serialize the state yourself with `JsonSerializer.SerializeToElement(state, typeInfo)` and pass the `JsonElement`. `AIContent` and sequences of `AIContent` can't be used as state; pass them through the `contents` parameter. The typed overloads always send state. To evaluate content without state, create a `DecisionRequest` from `definition.Questions`, set its `Contents`, call the untyped `IDecisionClient.GetDecisionAsync`, and map the answers with `Bind` as shown in [Binding untyped responses](#binding-untyped-responses).
+State passed as a .NET object is serialized with the definition's `SerializerOptions`, so for Native AOT the state type must be in the same source-generated context as the result (for example, `TicketJsonContext.Default.Options`). For full control, serialize the state yourself with `JsonSerializer.SerializeToElement(state, typeInfo)` and pass the `JsonElement`. `AIContent` and sequences of `AIContent` can't be used as state; pass them through the `contents` parameter. The typed overloads always send state. To evaluate content without state, create a `DecisionRequest` from `definition.Questions`, set its `Contents`, call the untyped `IDecisionClient.GetDecisionAsync`, and read the answers as shown in [Reading untyped responses](#reading-untyped-responses).
 
 `DecisionResponse<TResult>` derives from `DecisionResponse`, so the raw answers, `ModelId`, `Usage`, `RawRepresentation`, and `AdditionalProperties` are available alongside `Result`. The `GetChoiceDistribution` extension method maps a choice question's distribution to enum values.
 
@@ -88,11 +88,11 @@ catch (DecisionUnansweredException ex)
 }
 ```
 
-When partial answers are expected and useful, start with the untyped `IDecisionClient.GetDecisionAsync` instead, inspect which answers are `UnansweredDecisionAnswer`, and map the rest with `Bind` as shown in the next section.
+When partial answers are expected and useful, start with the untyped `IDecisionClient.GetDecisionAsync` instead, and read the answered questions as shown in the next section.
 
-## Binding untyped responses
+## Reading untyped responses
 
-To build a result from an untyped response, use `Bind` with a `DecisionAnswerSet`. A `DecisionEnumDefinition<TEnum>` maps candidate IDs to enum values. Only the answers that the mapping reads must be answered:
+An untyped `DecisionResponse` returns each answer as a `DecisionAnswer`. Pattern match on the answer type to read the questions that were answered; an unanswered question is an `UnansweredDecisionAnswer` and doesn't match. A `DecisionEnumDefinition<TEnum>` maps candidate IDs to enum values:
 
 ```csharp
 DecisionEnumDefinition<TicketCategory> categories = new(
@@ -107,10 +107,16 @@ DecisionResponse response = await client.GetDecisionAsync(
     TicketJsonContext.Default.Options,
     [categories.CreateQuestion("category", "Classify the customer's main concern."), refundQuestion]);
 
-TicketTriage triage = response.Bind(answers => new TicketTriage(
-    answers.GetChoice("category", categories),
-    answers.GetBinary("refund").TrueProbability));
+TicketCategory? category = response.GetAnswer("category") is ChoiceDecisionAnswer choice
+    ? categories.Parse(choice.SelectedCandidateId)
+    : null;
+
+double? refundProbability = response.GetAnswer("refund") is BinaryDecisionAnswer refund
+    ? refund.TrueProbability
+    : null;
 ```
+
+When every answer is required, use a `DecisionDefinition<TResult>` with the typed `GetDecisionAsync` overloads instead, which produce a complete `TResult` or throw `DecisionUnansweredException`.
 
 ## Exposing a definition as a tool
 

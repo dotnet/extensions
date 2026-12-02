@@ -330,44 +330,6 @@
       ]
     },
     {
-      "Type": "sealed class Microsoft.Extensions.AI.DecisionAnswerSet",
-      "Stage": "Experimental",
-      "Methods": [
-        {
-          "Member": "Microsoft.Extensions.AI.BinaryDecisionAnswer Microsoft.Extensions.AI.DecisionAnswerSet.GetBinary(string questionId);",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "Microsoft.Extensions.AI.ChoiceDecisionAnswer Microsoft.Extensions.AI.DecisionAnswerSet.GetChoice(string questionId);",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "TEnum Microsoft.Extensions.AI.DecisionAnswerSet.GetChoice<TEnum>(string questionId, Microsoft.Extensions.AI.DecisionEnumDefinition<TEnum> definition);",
-          "Stage": "Experimental"
-        },
-        {
-          "Member": "Microsoft.Extensions.AI.ScoreDecisionAnswer Microsoft.Extensions.AI.DecisionAnswerSet.GetScore(string questionId);",
-          "Stage": "Experimental"
-        }
-      ],
-      "Properties": [
-        {
-          "Member": "Microsoft.Extensions.AI.DecisionResponse Microsoft.Extensions.AI.DecisionAnswerSet.Response { get; }",
-          "Stage": "Experimental"
-        }
-      ]
-    },
-    {
-      "Type": "static class Microsoft.Extensions.AI.DecisionBindingExtensions",
-      "Stage": "Experimental",
-      "Methods": [
-        {
-          "Member": "static TResult Microsoft.Extensions.AI.DecisionBindingExtensions.Bind<TResult>(this Microsoft.Extensions.AI.DecisionResponse response, System.Func<Microsoft.Extensions.AI.DecisionAnswerSet, TResult> map);",
-          "Stage": "Experimental"
-        }
-      ]
-    },
-    {
       "Type": "static class Microsoft.Extensions.AI.DecisionClientTypedExtensions",
       "Stage": "Experimental",
       "Methods": [
