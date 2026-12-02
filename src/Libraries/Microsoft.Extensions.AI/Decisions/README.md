@@ -73,22 +73,22 @@ State passed as a .NET object is serialized with the definition's `SerializerOpt
 
 ## Unanswered questions
 
-When a provider returns an `UnansweredDecisionAnswer` for a question bound by the definition, the typed APIs throw `DecisionUnansweredException`. Its `QuestionIds` property lists the unanswered questions, and its `Response` property exposes the untyped response so that callers can still read the questions that were answered:
+The typed APIs are all-or-nothing: when a provider returns an `UnansweredDecisionAnswer` for a question bound by the definition, they throw `DecisionUnansweredException` instead of producing a partially populated `TResult`. Its `QuestionIds` property lists the unanswered questions, and its `Response` property exposes the untyped response for diagnostics. Treat the exception as a signal to log, retry, or escalate:
 
 ```csharp
 try
 {
     DecisionResponse<TicketDecision> response = await client.GetDecisionAsync(ticket, definition);
+    Route(response.Result);
 }
 catch (DecisionUnansweredException ex)
 {
-    foreach (string questionId in ex.QuestionIds)
-    {
-        var unanswered = (UnansweredDecisionAnswer)ex.Response.GetAnswer(questionId)!;
-        Console.WriteLine($"{questionId}: {unanswered.Reason}");
-    }
+    logger.LogWarning("Decision left {QuestionIds} unanswered; escalating ticket {TicketId}.", ex.QuestionIds, ticket.Id);
+    await EscalateToHumanAsync(ticket);
 }
 ```
+
+When partial answers are expected and useful, start with the untyped `IDecisionClient.GetDecisionAsync` instead, inspect which answers are `UnansweredDecisionAnswer`, and map the rest with `Bind` as shown in the next section.
 
 ## Binding untyped responses
 
@@ -136,3 +136,24 @@ AIFunction escalation = escalationDefinition.AsAIFunction<SupportTicket>(decisio
 ```
 
 The function serializes the state with the definition's `SerializerOptions`, the same as `GetDecisionAsync`, so those options must contain contracts for both the state and result types.
+
+Like the typed `GetDecisionAsync` overloads, the function throws `DecisionUnansweredException` when a bound question is unanswered. To let the model see partial answers, expose the untyped call with `AIFunctionFactory.Create` and return what was answered together with the unanswered question IDs:
+
+```csharp
+AIFunction triage = AIFunctionFactory.Create(
+    async (SupportTicket ticket, CancellationToken cancellationToken) =>
+    {
+        DecisionResponse response = await decisionClient.GetDecisionAsync(
+            ticket,
+            TicketJsonContext.Default.Options,
+            [categories.CreateQuestion("category", "Classify the customer's main concern."), refundQuestion],
+            cancellationToken: cancellationToken);
+
+        return new PartialTicketTriage(
+            RefundProbability: response.GetAnswer("refund") is BinaryDecisionAnswer refund ? refund.TrueProbability : null,
+            Unanswered: [.. response.Answers.OfType<UnansweredDecisionAnswer>().Select(answer => answer.QuestionId)]);
+    },
+    new AIFunctionFactoryOptions { Name = "TriageTicket", SerializerOptions = TicketJsonContext.Default.Options });
+
+public sealed record PartialTicketTriage(double? RefundProbability, string[] Unanswered);
+```
