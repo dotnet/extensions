@@ -125,6 +125,22 @@ public class OpenAIDecisionClientIntegrationTests
         AssertSaneProbabilities(response);
     }
 
+    [Fact]
+    public async Task GetDecisionAsync_OmittedInstructions_AnswersChoiceAndScore()
+    {
+        SkipIfNotEnabled();
+
+        DecisionResponse response = await _client!.GetDecisionAsync(
+            "The package arrived six days late and the box was crushed.",
+            [
+                new ChoiceDecisionQuestion("action", [new DecisionCandidate("refund", "Issue a refund."), new DecisionCandidate("none", "Take no action.")]),
+                new ScoreDecisionQuestion("severity", [new DecisionScoreLevel("low", "Barely noticeable."), new DecisionScoreLevel("high", "Very disruptive.")]),
+            ]);
+
+        Assert.Equal(2, response.Answers.Count);
+        AssertSaneProbabilities(response);
+    }
+
     private static DecisionQuestion[] CreateOrderQuestions() =>
     [
         new BinaryDecisionQuestion("is_late", "Was the order delivered late?"),

@@ -92,8 +92,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
     {
         DecisionCreationOptions result = options?.RawRepresentationFactory?.Invoke(this) as DecisionCreationOptions ?? new();
 
-        result.Model ??= options?.ModelId ?? _defaultModelId ??
-            throw new InvalidOperationException("No model was specified. Provide a default model when creating the client or set DecisionOptions.ModelId.");
+        result.Model ??= options?.ModelId ?? _defaultModelId;
 
         DecisionsUserMessageItem message = new();
         if (request.State is JsonElement state)
@@ -185,7 +184,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
 
             case ChoiceDecisionQuestion choice:
                 DecisionsChoiceQuestion choiceQuestion = new() { Name = choice.Id };
-                AddInstructions(choiceQuestion.Instructions, choice.Instructions);
+                AddRequiredInstructions(choiceQuestion.Instructions, choice.Instructions);
                 foreach (DecisionCandidate candidate in choice.Candidates)
                 {
                     choiceQuestion.Choices.Add(new DecisionsChoice(new DecisionsChoiceValue(candidate.Id))
@@ -198,7 +197,7 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
 
             case ScoreDecisionQuestion score:
                 DecisionsScoreQuestion scoreQuestion = new() { Name = score.Id };
-                AddInstructions(scoreQuestion.Instructions, score.Instructions);
+                AddRequiredInstructions(scoreQuestion.Instructions, score.Instructions);
                 foreach (DecisionScoreLevel level in score.Levels)
                 {
                     scoreQuestion.Levels.Add(new DecisionsScoreLevel(level.Id)
@@ -219,6 +218,16 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
         foreach (AIContent content in instructions)
         {
             target.Add(ToInstructionsPart(content));
+        }
+    }
+
+    /// <summary>Adds instructions that OpenAI requires to be non-empty, sending a single empty text part when none are provided.</summary>
+    private static void AddRequiredInstructions(IList<DecisionsInstructionsPart> target, IList<AIContent> instructions)
+    {
+        AddInstructions(target, instructions);
+        if (target.Count == 0)
+        {
+            target.Add(new DecisionsInputTextInstructionsPart(string.Empty));
         }
     }
 

@@ -365,12 +365,75 @@ public class OpenAIDecisionClientTests
     }
 
     [Fact]
-    public async Task GetDecisionAsync_NoModel_Throws()
+    public async Task GetDecisionAsync_NoModel_SendsRequestWithoutModel()
     {
-        using IDecisionClient client = CreateDecisionClient("{}", defaultModelId: null);
+        const string Input = """
+            {
+              "input": [ { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "hello" } ] } ],
+              "model": null,
+              "questions": [ { "type": "predicate", "instructions": [ { "type": "input_text", "text": "Is it?" } ], "name": "q" } ]
+            }
+            """;
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            client.GetDecisionAsync(Request([new BinaryDecisionQuestion("q", "Is it?")])));
+        const string Output = """
+            { "model": "service-default", "answers": [ { "type": "predicate", "name": "q", "probability": 1.0 } ] }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IDecisionClient client = CreateDecisionClient(httpClient, defaultModelId: null);
+
+        DecisionResponse response = await client.GetDecisionAsync(Request([new BinaryDecisionQuestion("q", "Is it?")], [new TextContent("hello")]));
+
+        Assert.Equal("service-default", response.ModelId);
+    }
+
+    [Fact]
+    public async Task GetDecisionAsync_OmittedChoiceAndScoreInstructions_SendsEmptyTextPart()
+    {
+        const string Input = """
+            {
+              "input": [ { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "hello" } ] } ],
+              "model": "gpt-6-luna",
+              "questions": [
+                {
+                  "type": "choice",
+                  "choices": [ { "value": "a", "description": "A" }, { "value": "b", "description": "B" } ],
+                  "instructions": [ { "type": "input_text", "text": "" } ],
+                  "name": "choice"
+                },
+                {
+                  "type": "score",
+                  "instructions": [ { "type": "input_text", "text": "" } ],
+                  "levels": [ { "label": "low", "description": "Low" }, { "label": "high", "description": "High" } ],
+                  "name": "score"
+                }
+              ]
+            }
+            """;
+
+        const string Output = """
+            {
+              "model": "gpt-6-luna",
+              "answers": [
+                { "type": "choice", "name": "choice", "choice": "a", "probabilities": [ { "value": "a", "probability": 1.0 } ] },
+                { "type": "score", "name": "score", "score": 0, "probabilities": [ { "value": 0, "label": "low", "probability": 1.0 } ] }
+              ]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IDecisionClient client = CreateDecisionClient(httpClient, "gpt-6-luna");
+
+        DecisionResponse response = await client.GetDecisionAsync(Request(
+            [
+                new ChoiceDecisionQuestion("choice", [new DecisionCandidate("a", "A"), new DecisionCandidate("b", "B")]),
+                new ScoreDecisionQuestion("score", [new DecisionScoreLevel("low", "Low"), new DecisionScoreLevel("high", "High")]),
+            ],
+            [new TextContent("hello")]));
+
+        Assert.Equal(2, response.Answers.Count);
     }
 
     [Fact]
