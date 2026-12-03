@@ -264,7 +264,7 @@ internal static class MarkdownParser
                 var content = tableCell.Count switch
                 {
                     0 => null,
-                    1 => MapBlock(outputContent, previousWasBreak: false, tableCell[0]),
+                    1 => IsEmptyCellContent(tableCell[0], outputContent) ? null : MapBlock(outputContent, previousWasBreak: false, tableCell[0]),
                     _ => throw new NotSupportedException($"Cells with {tableCell.Count} elements are not supported.")
                 };
 
@@ -308,6 +308,11 @@ internal static class MarkdownParser
                 for (int cellIndex = 0; cellIndex < firstRow.Count; cellIndex++)
                 {
                     var tableCell = (TableCell)firstRow[cellIndex];
+                    if (tableCell.Count == 0 || IsEmptyCellContent(tableCell[0], outputContent))
+                    {
+                        continue; // An empty cell counts as blank.
+                    }
+
                     if (!string.IsNullOrWhiteSpace(MapBlock(outputContent, previousWasBreak: false, tableCell[0]).Text))
                     {
                         return false;
@@ -319,6 +324,15 @@ internal static class MarkdownParser
 
             return false;
         }
+
+        // A cell is empty when its only block has no content: either it has no inline content at all,
+        // or the markdown it spans is empty or whitespace only (Markdig gives an empty cell a
+        // ParagraphBlock spanning the whitespace between the pipes, with an empty literal inside).
+        static bool IsEmptyCellContent(Block block, string documentMarkdown)
+            => block is LeafBlock leafBlock
+                && (leafBlock.Inline is null
+                    || leafBlock.Inline.FirstChild is null
+                    || string.IsNullOrWhiteSpace(documentMarkdown.Substring(leafBlock.Span.Start, leafBlock.Span.Length)));
     }
 #pragma warning restore CA1814 // Prefer jagged arrays over multidimensional
 #pragma warning restore S3967 // Multidimensional arrays should not be used
