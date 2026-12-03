@@ -127,7 +127,8 @@ public static partial class AIJsonUtilities
                 hasDefaultValue: hasDefaultValue,
                 defaultValue: defaultValue,
                 serializerOptions,
-                inferenceOptions);
+                inferenceOptions,
+                forSerialization: false);
 
             string parameterSchemaName = GetParameterSchemaName(parameter);
             if (parameterSchemas.ContainsKey(parameterSchemaName))
@@ -194,10 +195,27 @@ public static partial class AIJsonUtilities
         object? defaultValue = null,
         JsonSerializerOptions? serializerOptions = null,
         AIJsonSchemaCreateOptions? inferenceOptions = null)
+        => CreateJsonSchemaDocument(type, description, hasDefaultValue, defaultValue, serializerOptions, inferenceOptions, forSerialization: false);
+
+    internal static JsonElement CreateJsonSchemaForSerialization(
+        Type type,
+        string? description,
+        JsonSerializerOptions serializerOptions,
+        AIJsonSchemaCreateOptions inferenceOptions)
+        => CreateJsonSchemaDocument(type, description, hasDefaultValue: false, defaultValue: null, serializerOptions, inferenceOptions, forSerialization: true);
+
+    private static JsonElement CreateJsonSchemaDocument(
+        Type? type,
+        string? description,
+        bool hasDefaultValue,
+        object? defaultValue,
+        JsonSerializerOptions? serializerOptions,
+        AIJsonSchemaCreateOptions? inferenceOptions,
+        bool forSerialization)
     {
         serializerOptions ??= DefaultOptions;
         inferenceOptions ??= AIJsonSchemaCreateOptions.Default;
-        JsonNode schema = CreateJsonSchemaCore(type, parameter: null, nullabilityContext: null, description, hasDefaultValue, defaultValue, serializerOptions, inferenceOptions);
+        JsonNode schema = CreateJsonSchemaCore(type, parameter: null, nullabilityContext: null, description, hasDefaultValue, defaultValue, serializerOptions, inferenceOptions, forSerialization);
 
         // Finally, apply any schema transformations if specified.
         if (inferenceOptions.TransformOptions is { } options)
@@ -228,7 +246,8 @@ public static partial class AIJsonUtilities
         bool hasDefaultValue,
         object? defaultValue,
         JsonSerializerOptions serializerOptions,
-        AIJsonSchemaCreateOptions inferenceOptions)
+        AIJsonSchemaCreateOptions inferenceOptions,
+        bool forSerialization)
     {
         serializerOptions.TypeInfoResolver ??= DefaultOptions.TypeInfoResolver;
         serializerOptions.MakeReadOnly();
@@ -393,6 +412,32 @@ public static partial class AIJsonUtilities
 
             ApplyDataAnnotations(ref schema, ctx);
 
+            if (forSerialization &&
+                ctx.TypeInfo.Kind is JsonTypeInfoKind.Object &&
+                schema is JsonObject objectSchema &&
+                objectSchema[RequiredPropertyName] is JsonArray required &&
+                objectSchema.ContainsKey(PropertiesPropertyName))
+            {
+                foreach (JsonPropertyInfo property in ctx.TypeInfo.Properties)
+                {
+                    if (CanOmitOnSerialization(property, serializerOptions))
+                    {
+                        for (int i = required.Count - 1; i >= 0; i--)
+                        {
+                            if (required[i]?.GetValue<string>() == property.Name)
+                            {
+                                required.RemoveAt(i);
+                            }
+                        }
+                    }
+                }
+
+                if (required.Count == 0)
+                {
+                    _ = objectSchema.Remove(RequiredPropertyName);
+                }
+            }
+
             // Finally, apply any user-defined transformations if specified.
             if (inferenceOptions.TransformSchemaNode is { } transformer)
             {
@@ -419,6 +464,45 @@ public static partial class AIJsonUtilities
                         schema = obj = [];
                         return obj;
                 }
+            }
+
+            static bool CanOmitOnSerialization(JsonPropertyInfo property, JsonSerializerOptions options)
+            {
+                if (property.Get is null)
+                {
+                    return true;
+                }
+
+                JsonIgnoreAttribute? ignoreAttribute =
+                    property.AttributeProvider?.GetCustomAttributes(typeof(JsonIgnoreAttribute), inherit: true) is { Length: > 0 } attributes
+                        ? (JsonIgnoreAttribute)attributes[0]
+                        : null;
+
+                if (property.ShouldSerialize is not null)
+                {
+                    return ignoreAttribute?.Condition is not JsonIgnoreCondition.Never;
+                }
+
+                // A property-level condition takes precedence over the serializer-wide setting.
+                if (ignoreAttribute is not null)
+                {
+                    return false;
+                }
+
+                if (property.Set is null &&
+                    property.CustomConverter is null &&
+                    ((property.AttributeProvider is PropertyInfo && options.IgnoreReadOnlyProperties) ||
+                     (property.AttributeProvider is FieldInfo && options.IgnoreReadOnlyFields)) &&
+                    options.GetTypeInfo(property.PropertyType).Kind is not (JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary))
+                {
+                    return true;
+                }
+
+#pragma warning disable SYSLIB0020 // JsonSerializerOptions.IgnoreNullValues is obsolete.
+                return options.DefaultIgnoreCondition is JsonIgnoreCondition.WhenWritingDefault ||
+                    ((options.DefaultIgnoreCondition is JsonIgnoreCondition.WhenWritingNull || options.IgnoreNullValues) &&
+                     (!property.PropertyType.IsValueType || Nullable.GetUnderlyingType(property.PropertyType) is not null));
+#pragma warning restore SYSLIB0020
             }
 
             void ApplyDataAnnotations(ref JsonNode schema, AIJsonSchemaCreateContext ctx)
