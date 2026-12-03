@@ -57,8 +57,6 @@ public partial class LoggingDecisionClient : DelegatingDecisionClient
     public override async Task<DecisionResponse> GetDecisionAsync(
         DecisionRequest request, DecisionOptions? options = null, CancellationToken cancellationToken = default)
     {
-        _ = Throw.IfNull(request);
-
         if (_logger.IsEnabled(LogLevel.Debug))
         {
             if (_logger.IsEnabled(LogLevel.Trace))

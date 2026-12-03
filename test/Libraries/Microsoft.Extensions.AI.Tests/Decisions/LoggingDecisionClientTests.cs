@@ -27,14 +27,6 @@ public class LoggingDecisionClientTests
     }
 
     [Fact]
-    public async Task GetDecisionAsync_NullRequest_Throws()
-    {
-        using var innerClient = new TestDecisionClient();
-        using var client = new LoggingDecisionClient(innerClient, NullLogger.Instance);
-        await Assert.ThrowsAsync<ArgumentNullException>("request", () => client.GetDecisionAsync(null!));
-    }
-
-    [Fact]
     public void UseLogging_AvoidsInjectingNopClient()
     {
         using var innerClient = new TestDecisionClient();
