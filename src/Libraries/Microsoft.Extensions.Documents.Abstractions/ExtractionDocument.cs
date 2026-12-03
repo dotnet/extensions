@@ -33,6 +33,11 @@ public sealed class ExtractionDocument
     public AIContent? Content { get; set; }
 
     /// <summary>Gets the ordered root sections of the document.</summary>
+    /// <remarks>
+    /// Producers choose the section shape: for example, one root section per page, or nested sections that follow the
+    /// document's headings. Consumers should not assume that root sections directly contain all content elements;
+    /// use <see cref="EnumerateContent"/> or <see cref="GetText"/> to read content independently of the section shape.
+    /// </remarks>
     public List<ExtractionDocumentSection> Sections { get; } = [];
 
     /// <summary>Gets the metadata associated with the document.</summary>
@@ -50,11 +55,52 @@ public sealed class ExtractionDocument
     [JsonIgnore]
     public object? RawRepresentation { get; set; }
 
+    /// <summary>Gets all text in the document, in document order.</summary>
+    /// <remarks>
+    /// <para>
+    /// The text is read depth-first in pre-order: a node's local <see cref="TextContent"/> payload is read before its
+    /// children. The document's local payload is read first, followed by its sections. Each section's local payload
+    /// is followed by its elements. Each table's local payload is followed by the content of each anchor cell in
+    /// row-major order. Each image's local <see cref="TextContent"/> payload is followed by
+    /// <see cref="ExtractionDocumentImageElement.Text"/>. A custom element type can contribute text that it stores
+    /// outside its payload by overriding <see cref="ExtractionDocumentElement.GetAdditionalText"/>; that text follows
+    /// the element's local payload.
+    /// </para>
+    /// <para>
+    /// Only <see cref="TextContent"/> payloads, image text and text from
+    /// <see cref="ExtractionDocumentElement.GetAdditionalText"/> are read. Other payloads such as bytes or references,
+    /// <see cref="ExtractionDocumentImageElement.AlternativeText"/>, metadata and native representations are excluded.
+    /// Elements are not filtered by role, so page headers and footers are included. Each text block is returned
+    /// verbatim, without converting formatted text. Blocks that are empty or contain only white space are skipped, and
+    /// the remaining blocks are separated by a single line feed (<c>\n</c>) on every platform, so the result and offsets
+    /// into it don't depend on the operating system.
+    /// </para>
+    /// <para>
+    /// Shared acyclic content is read at every occurrence. Cyclic section or table relationships and null entries are
+    /// rejected. Nesting depth is not limited by the call stack.
+    /// </para>
+    /// </remarks>
+    /// <returns>The text in the document, or an empty string when the document has no text.</returns>
+    /// <exception cref="InvalidOperationException">The document contains a null entry or a cyclic relationship.</exception>
+    public string GetText() => ExtractionDocumentText.Read(this);
+
     /// <summary>Enumerates non-section content in depth-first document order.</summary>
     /// <remarks>
-    /// This structural traversal does not flatten table cells or return document/section-local payloads.
-    /// Use the hierarchy to inspect those local payloads and table cells directly.
-    /// Cyclic section relationships and null entries are rejected when traversed.
+    /// <para>
+    /// This structural traversal descends through nested sections and yields every non-section element, such as text,
+    /// image, table and custom elements. It does not yield sections themselves, does not descend into table cells,
+    /// and does not return the document's or sections' local <see cref="Content"/> payloads.
+    /// </para>
+    /// <para>
+    /// Text can therefore exist outside the yielded text elements: in a section's local payload, in table cells
+    /// (whose content can itself be a section), in <see cref="ExtractionDocumentImageElement.Text"/>, and in this
+    /// document's local payload. Use <see cref="GetText"/> to read all of that text, or inspect the hierarchy and
+    /// <see cref="ExtractionDocumentTableElement.Cells"/> directly.
+    /// </para>
+    /// <para>
+    /// Cyclic section relationships and null entries are rejected when traversed. Nesting depth is not limited by the
+    /// call stack.
+    /// </para>
     /// </remarks>
     /// <returns>The content elements in document order.</returns>
     public IEnumerable<ExtractionDocumentElement> EnumerateContent()
@@ -69,29 +115,32 @@ public sealed class ExtractionDocument
         }
     }
 
-    private static IEnumerable<ExtractionDocumentElement> EnumerateSection(
+    internal static IEnumerable<ExtractionDocumentElement> EnumerateSection(
         ExtractionDocumentSection section, HashSet<ExtractionDocumentSection> path)
     {
-        if (section is null || !path.Add(section))
-        {
-            throw new InvalidOperationException("A document cannot traverse a null section or a cyclic section relationship.");
-        }
+        // An explicit stack instead of nested iterators keeps the call stack flat, so nesting depth is bounded only by
+        // memory and each element is yielded in constant time regardless of its depth.
+        Stack<(ExtractionDocumentSection Section, IEnumerator<ExtractionDocumentElement> Elements)> stack = new();
+        Enter(section);
 
         try
         {
-            foreach (ExtractionDocumentElement element in section.Elements)
+            while (stack.Count > 0)
             {
-                if (element is null)
+                (ExtractionDocumentSection current, IEnumerator<ExtractionDocumentElement> elements) = stack.Peek();
+                if (!elements.MoveNext())
                 {
-                    throw new InvalidOperationException("A document cannot traverse a null element.");
+                    _ = stack.Pop();
+                    _ = path.Remove(current);
+                    continue;
                 }
+
+                ExtractionDocumentElement element = elements.Current
+                    ?? throw new InvalidOperationException("A document cannot traverse a null element.");
 
                 if (element is ExtractionDocumentSection nestedSection)
                 {
-                    foreach (ExtractionDocumentElement nestedElement in EnumerateSection(nestedSection, path))
-                    {
-                        yield return nestedElement;
-                    }
+                    Enter(nestedSection);
                 }
                 else
                 {
@@ -101,7 +150,20 @@ public sealed class ExtractionDocument
         }
         finally
         {
-            _ = path.Remove(section);
+            while (stack.Count > 0)
+            {
+                _ = path.Remove(stack.Pop().Section);
+            }
+        }
+
+        void Enter(ExtractionDocumentSection next)
+        {
+            if (next is null || !path.Add(next))
+            {
+                throw new InvalidOperationException("A document cannot traverse a null section or a cyclic section relationship.");
+            }
+
+            stack.Push((next, next.Elements.GetEnumerator()));
         }
     }
 }
