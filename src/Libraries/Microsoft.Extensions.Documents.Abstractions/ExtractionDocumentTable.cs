@@ -232,6 +232,11 @@ public sealed class ExtractionDocumentTableCellCollection : IEnumerable<Extracti
         => GetCoveringCell(row, column) is { } cell && (cell.RowIndex != row || cell.ColumnIndex != column);
 
     /// <summary>Returns an enumerator over the anchor cells in row-major order of their anchor positions.</summary>
+    /// <remarks>
+    /// Empty and covered positions are not yielded, so an enumeration position is not a grid position. Use
+    /// <see cref="ExtractionDocumentTableCell.RowIndex"/> and <see cref="ExtractionDocumentTableCell.ColumnIndex"/> for a
+    /// cell's position, or the row/column indexer and <see cref="GetCoveringCell"/> to visit every position.
+    /// </remarks>
     /// <returns>An enumerator that does not yield empty or covered positions.</returns>
     public IEnumerator<ExtractionDocumentTableCell> GetEnumerator()
     {

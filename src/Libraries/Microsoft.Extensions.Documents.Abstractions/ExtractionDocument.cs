@@ -77,7 +77,7 @@ public sealed class ExtractionDocument
     /// </para>
     /// <para>
     /// Shared acyclic content is read at every occurrence. Cyclic section or table relationships and null entries are
-    /// rejected.
+    /// rejected. Nesting depth is not limited by the call stack.
     /// </para>
     /// </remarks>
     /// <returns>The text in the document, or an empty string when the document has no text.</returns>
@@ -97,7 +97,10 @@ public sealed class ExtractionDocument
     /// document's local payload. Use <see cref="GetText"/> to read all of that text, or inspect the hierarchy and
     /// <see cref="ExtractionDocumentTableElement.Cells"/> directly.
     /// </para>
-    /// <para>Cyclic section relationships and null entries are rejected when traversed.</para>
+    /// <para>
+    /// Cyclic section relationships and null entries are rejected when traversed. Nesting depth is not limited by the
+    /// call stack.
+    /// </para>
     /// </remarks>
     /// <returns>The content elements in document order.</returns>
     public IEnumerable<ExtractionDocumentElement> EnumerateContent()
@@ -115,26 +118,29 @@ public sealed class ExtractionDocument
     internal static IEnumerable<ExtractionDocumentElement> EnumerateSection(
         ExtractionDocumentSection section, HashSet<ExtractionDocumentSection> path)
     {
-        if (section is null || !path.Add(section))
-        {
-            throw new InvalidOperationException("A document cannot traverse a null section or a cyclic section relationship.");
-        }
+        // An explicit stack instead of nested iterators keeps the call stack flat, so nesting depth is bounded only by
+        // memory and each element is yielded in constant time regardless of its depth.
+        Stack<(ExtractionDocumentSection Section, IEnumerator<ExtractionDocumentElement> Elements)> stack = new();
+        Enter(section);
 
         try
         {
-            foreach (ExtractionDocumentElement element in section.Elements)
+            while (stack.Count > 0)
             {
-                if (element is null)
+                (ExtractionDocumentSection current, IEnumerator<ExtractionDocumentElement> elements) = stack.Peek();
+                if (!elements.MoveNext())
                 {
-                    throw new InvalidOperationException("A document cannot traverse a null element.");
+                    _ = stack.Pop();
+                    _ = path.Remove(current);
+                    continue;
                 }
+
+                ExtractionDocumentElement element = elements.Current
+                    ?? throw new InvalidOperationException("A document cannot traverse a null element.");
 
                 if (element is ExtractionDocumentSection nestedSection)
                 {
-                    foreach (ExtractionDocumentElement nestedElement in EnumerateSection(nestedSection, path))
-                    {
-                        yield return nestedElement;
-                    }
+                    Enter(nestedSection);
                 }
                 else
                 {
@@ -144,7 +150,20 @@ public sealed class ExtractionDocument
         }
         finally
         {
-            _ = path.Remove(section);
+            while (stack.Count > 0)
+            {
+                _ = path.Remove(stack.Pop().Section);
+            }
+        }
+
+        void Enter(ExtractionDocumentSection next)
+        {
+            if (next is null || !path.Add(next))
+            {
+                throw new InvalidOperationException("A document cannot traverse a null section or a cyclic section relationship.");
+            }
+
+            stack.Push((next, next.Elements.GetEnumerator()));
         }
     }
 }

@@ -14,14 +14,34 @@ Text can be in text elements at any section depth, table cells (whose content ca
 - Use `document.EnumerateContent()` (or `section.EnumerateContent()`) with `element.GetText()` to filter or process elements individually. `EnumerateContent()` descends nested sections and returns tables and images as elements, so call `GetText()` on every element instead of keeping only text elements. It does not return the document's or sections' local `Content` payloads, so joining the elements' text can miss text that `document.GetText()` includes; use `document.GetText()` when you need all of it.
 - Walk `Sections` and `Elements` recursively when you need the hierarchy. Handle nested `ExtractionDocumentSection` elements, read table content through `table.Cells` (which enumerates anchor cells), and use `GetCoveringCell` to resolve merged positions.
 
-For example, to read the body text without page furniture such as page headers, page footers and page numbers:
+For example, to join the text of the elements that `EnumerateContent()` yields, skipping page furniture such as page headers, page footers and page numbers:
 
 ```csharp
 string[] furniture = ["pageHeader", "pageFooter", "pageNumber"];
-string body = string.Join("\n", document.EnumerateContent()
+string text = string.Join("\n", document.EnumerateContent()
     .Where(e => e is not ExtractionDocumentTextElement { Role: { } r } || !furniture.Contains(r, StringComparer.OrdinalIgnoreCase))
     .Select(e => e.GetText())
     .Where(t => !string.IsNullOrWhiteSpace(t)));
+```
+
+This filters only the elements `EnumerateContent()` yields, so it is not a complete body text. It excludes the document's and sections' local `Content` payloads, and the predicate sees each table as a whole: `GetText()` on a table includes any furniture-role text elements inside its cells. To filter inside tables too, walk `table.Cells` and apply the same predicate to each cell's content.
+
+To find a cell's position, use its `RowIndex` and `ColumnIndex` rather than counting cells while enumerating `Cells`. `Cells` yields only explicit anchor cells, so an enumeration position is not a grid position when the table has merged or empty positions. To visit every grid position, use the row/column indexer or `GetCoveringCell`:
+
+```csharp
+foreach (ExtractionDocumentTableCell cell in table.Cells)
+{
+    Console.WriteLine($"[{cell.RowIndex}, {cell.ColumnIndex}] spans {cell.RowSpan}x{cell.ColumnSpan}: {cell.GetText()}");
+}
+
+for (int row = 0; row < table.Cells.RowCount; row++)
+{
+    for (int column = 0; column < table.Cells.ColumnCount; column++)
+    {
+        ExtractionDocumentTableCell? anchor = table.Cells[row, column];               // null for empty and covered positions
+        ExtractionDocumentTableCell? covering = table.Cells.GetCoveringCell(row, column); // the anchor covering this position
+    }
+}
 ```
 
 ## Intentional API boundaries

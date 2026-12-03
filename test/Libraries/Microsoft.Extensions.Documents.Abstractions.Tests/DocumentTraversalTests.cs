@@ -203,6 +203,77 @@ public class DocumentTraversalTests
     }
 
     [Fact]
+    public void Traversal_HandlesDeepAcyclicNestingWithoutRecursion()
+    {
+        const int Depth = 100_000;
+
+        ExtractionDocumentSection root = new();
+        ExtractionDocumentSection current = root;
+        for (int i = 0; i < Depth; i++)
+        {
+            ExtractionDocumentSection nested = new();
+            current.Elements.Add(nested);
+            current = nested;
+        }
+
+        current.Elements.Add(Text("deep section"));
+
+        ExtractionDocumentElement cellContent = Text("deep cell");
+        for (int i = 0; i < Depth; i++)
+        {
+            ExtractionDocumentTableElement table = new(null, 1, 1);
+            table.Cells[0, 0] = new(cellContent);
+            cellContent = table;
+        }
+
+        ExtractionDocumentSection tables = new();
+        tables.Elements.Add(cellContent);
+        ExtractionDocument document = new("deep");
+        document.Sections.AddRange([root, tables]);
+
+        Assert.Equal(Join("deep section", "deep cell"), document.GetText());
+        Assert.Equal("deep section", root.GetText());
+        Assert.Equal("deep cell", cellContent.GetText());
+        Assert.Equal(new[] { "deep section", "deep cell" }, document.EnumerateContent().Select(e => e.GetText()));
+        Assert.Single(root.EnumerateContent());
+    }
+
+    [Fact]
+    public void Traversal_RejectsDeepCyclesWithoutRecursion()
+    {
+        const int Depth = 100_000;
+
+        ExtractionDocumentSection root = new();
+        ExtractionDocumentSection current = root;
+        for (int i = 0; i < Depth; i++)
+        {
+            ExtractionDocumentSection nested = new();
+            current.Elements.Add(nested);
+            current = nested;
+        }
+
+        current.Elements.Add(root);
+        ExtractionDocument document = new("deep cycle");
+        document.Sections.Add(root);
+
+        Assert.Throws<InvalidOperationException>(() => document.GetText());
+        Assert.Throws<InvalidOperationException>(() => document.EnumerateContent().ToArray());
+        Assert.Throws<InvalidOperationException>(() => root.EnumerateContent().ToArray());
+
+        ExtractionDocumentTableElement outer = new(null, 1, 1);
+        ExtractionDocumentTableElement table = outer;
+        for (int i = 0; i < Depth; i++)
+        {
+            ExtractionDocumentTableElement nested = new(null, 1, 1);
+            table.Cells[0, 0] = new(nested);
+            table = nested;
+        }
+
+        table.Cells[0, 0] = new(outer);
+        Assert.Throws<InvalidOperationException>(() => outer.GetText());
+    }
+
+    [Fact]
     public void ProviderShapes_ProduceTheSameTextRegardlessOfSectionAndCellShape()
     {
         ExtractionDocument[] shapes = [FlatPageShape(), NestedHeadingShape(), SectionValuedCellShape()];
