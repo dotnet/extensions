@@ -480,15 +480,21 @@ public static partial class AIJsonUtilities
 
                 if (property.ShouldSerialize is not null)
                 {
+                    // [JsonIgnore] installs a ShouldSerialize predicate for every condition except WhenReading.
+                    // The delegate can't be inspected, so use the attribute to recognize the always-true Never predicate.
                     return ignoreAttribute?.Condition is not JsonIgnoreCondition.Never;
                 }
 
-                // A property-level condition takes precedence over the serializer-wide setting.
+                // Here the attribute is WhenReading or its predicate was cleared, so the value is always written.
+                // A property-level condition also disables the global ignore and read-only policies below.
                 if (ignoreAttribute is not null)
                 {
                     return false;
                 }
 
+                // STJ omits read-only members under these options, except collections and dictionaries, which it
+                // still writes because they can be populated during deserialization. A custom converter's collection
+                // behavior isn't observable, so conservatively assume the member may be omitted.
                 if (property.Set is null &&
                     ((property.AttributeProvider is PropertyInfo && options.IgnoreReadOnlyProperties) ||
                      (property.AttributeProvider is FieldInfo && options.IgnoreReadOnlyFields)) &&
