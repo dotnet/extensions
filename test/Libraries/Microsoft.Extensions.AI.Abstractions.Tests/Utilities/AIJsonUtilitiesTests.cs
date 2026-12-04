@@ -527,6 +527,23 @@ public static partial class AIJsonUtilitiesTests
         SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(schema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
     }
 
+    [Fact]
+    public static async Task ReturnSchema_RespectsReadOnlyPropertySettingsWithConverter()
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            IgnoreReadOnlyProperties = true,
+        };
+        AIFunction function = AIFunctionFactory.Create(
+            () => new SchemaReadOnlyConverterOutput("name"), serializerOptions: options);
+        JsonElement schema = function.ReturnJsonSchema!.Value;
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+
+        AssertSchemaRequired(schema, "Name", false);
+        Assert.False(result.TryGetProperty("Name", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(schema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
     [Theory]
     [InlineData(JsonIgnoreCondition.Never)]
     [InlineData(JsonIgnoreCondition.WhenWritingDefault)]
@@ -587,6 +604,19 @@ public static partial class AIJsonUtilitiesTests
         public string Name { get; } = name;
 
         public List<int> Items { get; } = items;
+    }
+
+    public sealed class SchemaReadOnlyConverterOutput(string name)
+    {
+        [JsonConverter(typeof(SchemaStringConverter))]
+        public string Name { get; } = name;
+    }
+
+    public sealed class SchemaStringConverter : JsonConverter<string>
+    {
+        public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetString()!;
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
     }
 
     public sealed class SchemaRequiredOutput
@@ -2148,6 +2178,7 @@ public static partial class AIJsonUtilitiesTests
     [JsonSerializable(typeof(SchemaEnvelope))]
     [JsonSerializable(typeof(SchemaRequiredOutput))]
     [JsonSerializable(typeof(SchemaReadOnlyOutput))]
+    [JsonSerializable(typeof(SchemaReadOnlyConverterOutput))]
     [JsonSerializable(typeof(SchemaValueOutput))]
     private partial class JsonContext : JsonSerializerContext;
 

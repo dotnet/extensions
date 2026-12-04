@@ -490,10 +490,10 @@ public static partial class AIJsonUtilities
                 }
 
                 if (property.Set is null &&
-                    property.CustomConverter is null &&
                     ((property.AttributeProvider is PropertyInfo && options.IgnoreReadOnlyProperties) ||
                      (property.AttributeProvider is FieldInfo && options.IgnoreReadOnlyFields)) &&
-                    options.GetTypeInfo(property.PropertyType).Kind is not (JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary))
+                    (property.CustomConverter is not null ||
+                     options.GetTypeInfo(property.PropertyType).Kind is not (JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary)))
                 {
                     return true;
                 }
