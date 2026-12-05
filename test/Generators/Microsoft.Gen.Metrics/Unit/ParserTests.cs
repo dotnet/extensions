@@ -986,4 +986,50 @@ public partial class ParserTests
 
         Assert.Empty(d);
     }
+
+    [Fact]
+    public async Task UpDownCounterWithGenericType()
+    {
+        var d = await RunGenerator(@"
+        partial class C
+        {
+            [UpDownCounter<double>(""d1"")]
+            static partial CpuUsage CreateCpuUsage(Meter meter);
+        }");
+
+        Assert.Empty(d);
+    }
+
+    [Fact]
+    public async Task UpDownCounterGenericWithTags()
+    {
+        var d = await RunGenerator(@"
+        partial class C
+        {
+            [UpDownCounter<double>(""Region"", ""Environment"")]
+            static partial ActiveRequests CreateActiveRequests(Meter meter);
+        }");
+
+        Assert.Empty(d);
+    }
+
+    [Theory]
+    [InlineData("byte")]
+    [InlineData("short")]
+    [InlineData("int")]
+    [InlineData("long")]
+    [InlineData("float")]
+    [InlineData("double")]
+    [InlineData("decimal")]
+    public async Task UpDownCounterValidGenericTypes(string type)
+    {
+        var d = await RunGenerator(@$"
+        partial class C
+        {{
+            [UpDownCounter<{type}>(""d1"")]
+            static partial TestUpDownCounter CreateTestUpDownCounter(Meter meter);
+        }}");
+
+        Assert.Empty(d);
+    }
 }

@@ -83,6 +83,7 @@ internal sealed class MetricDefinitionEmitter : EmitterBase
             case InstrumentKind.Counter:
             case InstrumentKind.Histogram:
             case InstrumentKind.Gauge:
+            case InstrumentKind.UpDownCounter:
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();

@@ -254,6 +254,11 @@ internal sealed class Parser
             return (InstrumentKind.Gauge, symbols.LongTypeSymbol);
         }
 
+        if (methodAttributeSymbol.Equals(symbols.UpDownCounterAttribute, SymbolEqualityComparer.Default))
+        {
+            return (InstrumentKind.UpDownCounter, symbols.LongTypeSymbol);
+        }
+
         if (methodAttributeSymbol.OriginalDefinition.Equals(symbols.CounterOfTAttribute, SymbolEqualityComparer.Default))
         {
             return (InstrumentKind.CounterT, GetGenericType(methodAttributeSymbol));
@@ -267,6 +272,11 @@ internal sealed class Parser
         if (methodAttributeSymbol.OriginalDefinition.Equals(symbols.GaugeOfTAttribute, SymbolEqualityComparer.Default))
         {
             return (InstrumentKind.GaugeT, GetGenericType(methodAttributeSymbol));
+        }
+
+        if (methodAttributeSymbol.OriginalDefinition.Equals(symbols.UpDownCounterOfTAttribute, SymbolEqualityComparer.Default))
+        {
+            return (InstrumentKind.UpDownCounterT, GetGenericType(methodAttributeSymbol));
         }
 
         return (InstrumentKind.None, null);
