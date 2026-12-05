@@ -226,6 +226,30 @@
       ]
     },
     {
+      "Type": "sealed class Microsoft.Extensions.AI.ConfigureOptionsDecisionClient : Microsoft.Extensions.AI.DelegatingDecisionClient",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.AI.ConfigureOptionsDecisionClient.ConfigureOptionsDecisionClient(Microsoft.Extensions.AI.IDecisionClient innerClient, System.Action<Microsoft.Extensions.AI.DecisionOptions> configure);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "override System.Threading.Tasks.Task<Microsoft.Extensions.AI.DecisionResponse> Microsoft.Extensions.AI.ConfigureOptionsDecisionClient.GetDecisionAsync(Microsoft.Extensions.AI.DecisionRequest request, Microsoft.Extensions.AI.DecisionOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "static class Microsoft.Extensions.AI.ConfigureOptionsDecisionClientBuilderExtensions",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.AI.ConfigureOptionsDecisionClientBuilderExtensions.ConfigureOptions(this Microsoft.Extensions.AI.DecisionClientBuilder builder, System.Action<Microsoft.Extensions.AI.DecisionOptions> configure);",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
       "Type": "sealed class Microsoft.Extensions.AI.ConfigureOptionsEmbeddingGenerator<TInput, TEmbedding> : Microsoft.Extensions.AI.DelegatingEmbeddingGenerator<TInput, TEmbedding> where TEmbedding : Microsoft.Extensions.AI.Embedding",
       "Stage": "Stable",
       "Methods": [
@@ -325,6 +349,64 @@
       "Methods": [
         {
           "Member": "static Microsoft.Extensions.AI.TextToSpeechClientBuilder Microsoft.Extensions.AI.ConfigureOptionsTextToSpeechClientBuilderExtensions.ConfigureOptions(this Microsoft.Extensions.AI.TextToSpeechClientBuilder builder, System.Action<Microsoft.Extensions.AI.TextToSpeechOptions> configure);",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "sealed class Microsoft.Extensions.AI.DecisionClientBuilder",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.AI.DecisionClientBuilder.DecisionClientBuilder(Microsoft.Extensions.AI.IDecisionClient innerClient);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "Microsoft.Extensions.AI.DecisionClientBuilder.DecisionClientBuilder(System.Func<System.IServiceProvider, Microsoft.Extensions.AI.IDecisionClient> innerClientFactory);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "Microsoft.Extensions.AI.IDecisionClient Microsoft.Extensions.AI.DecisionClientBuilder.Build(System.IServiceProvider? services = null);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.AI.DecisionClientBuilder.Use(System.Func<Microsoft.Extensions.AI.IDecisionClient, Microsoft.Extensions.AI.IDecisionClient> clientFactory);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.AI.DecisionClientBuilder.Use(System.Func<Microsoft.Extensions.AI.IDecisionClient, System.IServiceProvider, Microsoft.Extensions.AI.IDecisionClient> clientFactory);",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "static class Microsoft.Extensions.AI.DecisionClientBuilderDecisionClientExtensions",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.AI.DecisionClientBuilderDecisionClientExtensions.AsBuilder(this Microsoft.Extensions.AI.IDecisionClient innerClient);",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "static class Microsoft.Extensions.DependencyInjection.DecisionClientBuilderServiceCollectionExtensions",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.DependencyInjection.DecisionClientBuilderServiceCollectionExtensions.AddDecisionClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection serviceCollection, Microsoft.Extensions.AI.IDecisionClient innerClient, Microsoft.Extensions.DependencyInjection.ServiceLifetime lifetime = Microsoft.Extensions.DependencyInjection.ServiceLifetime.Singleton);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.DependencyInjection.DecisionClientBuilderServiceCollectionExtensions.AddDecisionClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection serviceCollection, System.Func<System.IServiceProvider, Microsoft.Extensions.AI.IDecisionClient> innerClientFactory, Microsoft.Extensions.DependencyInjection.ServiceLifetime lifetime = Microsoft.Extensions.DependencyInjection.ServiceLifetime.Singleton);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.DependencyInjection.DecisionClientBuilderServiceCollectionExtensions.AddKeyedDecisionClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection serviceCollection, object? serviceKey, Microsoft.Extensions.AI.IDecisionClient innerClient, Microsoft.Extensions.DependencyInjection.ServiceLifetime lifetime = Microsoft.Extensions.DependencyInjection.ServiceLifetime.Singleton);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.DependencyInjection.DecisionClientBuilderServiceCollectionExtensions.AddKeyedDecisionClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection serviceCollection, object? serviceKey, System.Func<System.IServiceProvider, Microsoft.Extensions.AI.IDecisionClient> innerClientFactory, Microsoft.Extensions.DependencyInjection.ServiceLifetime lifetime = Microsoft.Extensions.DependencyInjection.ServiceLifetime.Singleton);",
           "Stage": "Experimental"
         }
       ]
@@ -1120,6 +1202,36 @@
         {
           "Member": "static Microsoft.Extensions.AI.ChatClientBuilder Microsoft.Extensions.AI.LoggingChatClientBuilderExtensions.UseLogging(this Microsoft.Extensions.AI.ChatClientBuilder builder, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null, System.Action<Microsoft.Extensions.AI.LoggingChatClient>? configure = null);",
           "Stage": "Stable"
+        }
+      ]
+    },
+    {
+      "Type": "class Microsoft.Extensions.AI.LoggingDecisionClient : Microsoft.Extensions.AI.DelegatingDecisionClient",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.AI.LoggingDecisionClient.LoggingDecisionClient(Microsoft.Extensions.AI.IDecisionClient innerClient, Microsoft.Extensions.Logging.ILogger logger);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "override System.Threading.Tasks.Task<Microsoft.Extensions.AI.DecisionResponse> Microsoft.Extensions.AI.LoggingDecisionClient.GetDecisionAsync(Microsoft.Extensions.AI.DecisionRequest request, Microsoft.Extensions.AI.DecisionOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));",
+          "Stage": "Experimental"
+        }
+      ],
+      "Properties": [
+        {
+          "Member": "System.Text.Json.JsonSerializerOptions Microsoft.Extensions.AI.LoggingDecisionClient.JsonSerializerOptions { get; set; }",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "static class Microsoft.Extensions.AI.LoggingDecisionClientBuilderExtensions",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "static Microsoft.Extensions.AI.DecisionClientBuilder Microsoft.Extensions.AI.LoggingDecisionClientBuilderExtensions.UseLogging(this Microsoft.Extensions.AI.DecisionClientBuilder builder, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null, System.Action<Microsoft.Extensions.AI.LoggingDecisionClient>? configure = null);",
+          "Stage": "Experimental"
         }
       ]
     },

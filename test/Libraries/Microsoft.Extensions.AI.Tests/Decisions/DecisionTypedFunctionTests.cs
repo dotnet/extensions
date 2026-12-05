@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
@@ -73,31 +74,29 @@ public sealed class DecisionTypedFunctionTests
     }
 
     [Fact]
-    public void AsAIFunction_EmitsExpectedInputSchema()
+    public void AsAIFunction_StateSchemaMatchesNonNullableParameterSchema()
     {
         using SupportTicketDecisionClient client = new();
-        AIFunction function = CreateDefinition().AsAIFunction<TriageTicket>(client);
+        AIFunction decisionFunction = CreateDefinition().AsAIFunction<TriageTicket>(client);
+        AIFunction handWritten = AIFunctionFactory.Create(
+            (TriageTicket ticket) => ticket.Message,
+            new AIFunctionFactoryOptions { SerializerOptions = DecisionTypedFunctionJsonContext.Default.Options });
 
-        using JsonDocument expectedSchema = JsonDocument.Parse("""
-            {
-              "type": "object",
-              "properties": {
-                "state": {
-                  "description": "The application state for the declared decision.",
-                  "type": "object",
-                  "properties": {
-                    "message": { "type": "string" },
-                    "notes": { "type": ["string", "null"] },
-                    "priority": { "type": "integer" }
-                  },
-                  "required": ["message", "notes", "priority"]
-                }
-              },
-              "required": ["state"]
-            }
-            """);
+        JsonObject stateSchema = GetParameterSchema(decisionFunction, "state");
+        JsonObject ticketSchema = GetParameterSchema(handWritten, "ticket");
 
-        AssertExtensions.EqualJsonValues(expectedSchema.RootElement, function.JsonSchema);
+        Assert.Equal("object", stateSchema["type"]!.GetValue<string>());
+        JsonObject properties = stateSchema["properties"]!.AsObject();
+        Assert.Equal("string", properties["message"]!["type"]!.GetValue<string>());
+        Assert.Equal("[\"string\",\"null\"]", properties["notes"]!["type"]!.ToJsonString());
+        Assert.Equal(ticketSchema.ToJsonString(), stateSchema.ToJsonString());
+
+        static JsonObject GetParameterSchema(AIFunction function, string name)
+        {
+            JsonObject schema = JsonNode.Parse(function.JsonSchema.GetProperty("properties").GetProperty(name).GetRawText())!.AsObject();
+            _ = schema.Remove("description");
+            return schema;
+        }
     }
 
     [Fact]
