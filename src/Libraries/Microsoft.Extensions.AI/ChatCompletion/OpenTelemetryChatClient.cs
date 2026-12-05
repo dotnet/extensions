@@ -335,7 +335,7 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
 
                     if (options.StopSequences is IList<string> { Count: > 0 } stopSequences)
                     {
-                        _ = activity.AddTag(OpenTelemetryConsts.GenAI.Request.StopSequences, $"[{string.Join(", ", stopSequences.Select(s => $"\"{s}\""))}]");
+                        _ = activity.AddTag(OpenTelemetryConsts.GenAI.Request.StopSequences, stopSequences.ToArray());
                     }
 
                     if (options.Temperature is float temperature)
@@ -444,7 +444,7 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
                 if (response.FinishReason is ChatFinishReason finishReason)
                 {
 #pragma warning disable CA1308 // Normalize strings to uppercase
-                    _ = activity.AddTag(OpenTelemetryConsts.GenAI.Response.FinishReasons, $"[\"{finishReason.Value.ToLowerInvariant()}\"]");
+                    _ = activity.AddTag(OpenTelemetryConsts.GenAI.Response.FinishReasons, new[] { finishReason.Value.ToLowerInvariant() });
 #pragma warning restore CA1308
                 }
 
