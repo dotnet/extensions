@@ -406,6 +406,7 @@ public class OpenTelemetryChatClientTests
                 [
                     new TextContent("Assistant response text"),
                     new TextReasoningContent("This is reasoning"),
+                    new TextReasoningContent("") { ProtectedData = "protected-reasoning-data" },
                     new FunctionCallContent("call-123", "GetWeather", new Dictionary<string, object?> { ["location"] = "Seattle" }),
                     new FunctionResultContent("call-123", "72°F and sunny"),
                     new DataContent(Convert.FromBase64String("aGVsbG8gd29ybGQ="), "image/png"),
@@ -422,6 +423,7 @@ public class OpenTelemetryChatClientTests
             await Task.Yield();
             yield return new(ChatRole.Assistant, "Assistant response text");
             yield return new() { Contents = [new TextReasoningContent("This is reasoning")] };
+            yield return new() { Contents = [new TextReasoningContent("") { ProtectedData = "protected-reasoning-data" }] };
             yield return new() { Contents = [new FunctionCallContent("call-123", "GetWeather", new Dictionary<string, object?> { ["location"] = "Seattle" })] };
             yield return new() { Contents = [new FunctionResultContent("call-123", "72°F and sunny")] };
             yield return new() { Contents = [new DataContent(Convert.FromBase64String("aGVsbG8gd29ybGQ="), "image/png")] };
@@ -536,6 +538,10 @@ public class OpenTelemetryChatClientTests
                   {
                     "type": "reasoning",
                     "content": "This is reasoning"
+                  },
+                  {
+                    "type": "reasoning",
+                    "content": ""
                   },
                   {
                     "type": "tool_call",

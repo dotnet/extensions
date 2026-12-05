@@ -70,7 +70,7 @@ internal static class OtelMessageSerializer
                         m.Parts.Add(new OtelGenericPart { Content = tc.Text });
                         break;
 
-                    case TextReasoningContent trc when !string.IsNullOrWhiteSpace(trc.Text):
+                    case TextReasoningContent trc:
                         m.Parts.Add(new OtelGenericPart { Type = "reasoning", Content = trc.Text });
                         break;
 
