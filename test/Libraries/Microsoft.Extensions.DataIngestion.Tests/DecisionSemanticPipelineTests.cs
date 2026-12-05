@@ -48,7 +48,7 @@ public sealed class DecisionSemanticPipelineTests
         try
         {
             using RecordingDecisionClient decisionClient = new();
-            CollectingWriter writer = new();
+            using CollectingWriter writer = new();
             using IngestionPipeline<string> pipeline = new(
                 new MarkdownReader(),
                 CreateChunker(),
@@ -98,7 +98,7 @@ public sealed class DecisionSemanticPipelineTests
             {
                 Failure = new TimeoutException("decision provider failed"),
             };
-            CollectingWriter writer = new();
+            using CollectingWriter writer = new();
             using IngestionPipeline<string> pipeline = new(
                 new MarkdownReader(),
                 CreateChunker(),
