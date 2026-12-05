@@ -74,6 +74,7 @@ internal sealed class ElementsChunker
             }
 
             int elementTokenCount = CountTokens(semanticContent.AsSpan());
+
             // AppendNewLineAndSpan puts a newline between the chunk and this
             // element, and that newline costs tokens too (#8007): without it
             // a chunk can come out over the limit by one token per element.
@@ -112,6 +113,7 @@ internal sealed class ElementsChunker
                     }
 
                     totalTokenCount += headerTokenCount;
+
                     // The separator the table block's append will add, captured
                     // now: nothing touches _currentChunk until that append, and
                     // it is re-captured after any commit below (#8007).
@@ -147,6 +149,7 @@ internal sealed class ElementsChunker
                             tableBuilder.Length = headerLength;
                             tableLength = headerLength;
                             totalTokenCount += headerTokenCount;
+
                             // The builder is the context again now, so the
                             // separator the next append adds may have changed.
                             tableSeparatorTokenCount = SeparatorTokenCount;
@@ -272,30 +275,6 @@ internal sealed class ElementsChunker
     // the same number as its return value, and the two must stay in step.
     private int SeparatorTokenCount => _currentChunk.Length > 0 ? _newLineTokenCount : 0;
 
-    // Appends chars after a newline when the builder already holds text.
-    // Returns the tokens the newline added (0 when the chunk was empty and
-    // no newline was added), so callers can keep the running token count
-    // equal to what the chunk actually holds (#8007).
-    private int AppendNewLineAndSpan(StringBuilder stringBuilder, ReadOnlySpan<char> chars)
-    {
-        int separatorTokenCount = 0;
-
-        // Don't start an empty chunk (no context provided) with a new line.
-        if (stringBuilder.Length > 0)
-        {
-            stringBuilder.AppendLine();
-            separatorTokenCount = _newLineTokenCount;
-        }
-
-#if NET
-        stringBuilder.Append(chars);
-#else
-        stringBuilder.Append(chars.ToString());
-#endif
-
-        return separatorTokenCount;
-    }
-
     private static void AddMarkdownTableRow(IngestionDocumentTable table, int rowIndex, ref ValueStringBuilder vsb)
     {
         for (int columnIndex = 0; columnIndex < table.Cells.GetLength(1); columnIndex++)
@@ -329,6 +308,30 @@ internal sealed class ElementsChunker
 
         vsb.Append('|');
         vsb.Append(Environment.NewLine);
+    }
+
+    // Appends chars after a newline when the builder already holds text.
+    // Returns the tokens the newline added (0 when the chunk was empty and
+    // no newline was added), so callers can keep the running token count
+    // equal to what the chunk actually holds (#8007).
+    private int AppendNewLineAndSpan(StringBuilder stringBuilder, ReadOnlySpan<char> chars)
+    {
+        int separatorTokenCount = 0;
+
+        // Don't start an empty chunk (no context provided) with a new line.
+        if (stringBuilder.Length > 0)
+        {
+            stringBuilder.AppendLine();
+            separatorTokenCount = _newLineTokenCount;
+        }
+
+#if NET
+        stringBuilder.Append(chars);
+#else
+        stringBuilder.Append(chars.ToString());
+#endif
+
+        return separatorTokenCount;
     }
 
     private int CountTokens(ReadOnlySpan<char> input)
