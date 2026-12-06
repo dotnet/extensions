@@ -48,11 +48,12 @@ public sealed class DecisionSemanticPipelineTests
         try
         {
             using RecordingDecisionClient decisionClient = new();
-            CollectingWriter writer = new();
+            using CollectingWriter writer = new();
             using IngestionPipeline<string> pipeline = new(
                 new MarkdownReader(),
                 CreateChunker(),
-                writer);
+                writer,
+                new IngestionPipelineOptions { ActivitySourceName = nameof(DecisionSemanticPipelineTests) });
             pipeline.ChunkProcessors.Add(new MetadataSeedProcessor());
             pipeline.ChunkProcessors.Add(
                 new SemanticDecisionChunkProcessor(decisionClient, DecisionPipelineJsonContext.Default.Options));
@@ -98,11 +99,12 @@ public sealed class DecisionSemanticPipelineTests
             {
                 Failure = new TimeoutException("decision provider failed"),
             };
-            CollectingWriter writer = new();
+            using CollectingWriter writer = new();
             using IngestionPipeline<string> pipeline = new(
                 new MarkdownReader(),
                 CreateChunker(),
-                writer);
+                writer,
+                new IngestionPipelineOptions { ActivitySourceName = nameof(DecisionSemanticPipelineTests) });
             pipeline.ChunkProcessors.Add(
                 new SemanticDecisionChunkProcessor(decisionClient, DecisionPipelineJsonContext.Default.Options));
 
