@@ -960,9 +960,42 @@ public class OpenAIConversionTests
     public void AsChatResponse_ConvertsOpenAIResponse()
     {
         Assert.Throws<ArgumentNullException>("response", () => ((ResponseResult)null!).AsChatResponse());
+    }
 
-        // The OpenAI library currently doesn't provide any way to create an OpenAIResponse instance,
-        // as all constructors/factory methods currently are internal. Update this test when such functionality is available.
+    [Fact]
+    public void AsChatResponse_CompletedResponseWithoutFunctionCall_UsesStopFinishReason()
+    {
+        ResponseResult response = new()
+        {
+            Id = "resp_1",
+            CreatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            Status = ResponseStatus.Completed,
+            Model = "gpt-test",
+        };
+
+        ChatResponse chatResponse = response.AsChatResponse();
+
+        Assert.Equal(ChatFinishReason.Stop, chatResponse.FinishReason);
+    }
+
+    [Fact]
+    public void AsChatResponse_CompletedResponseWithFunctionCall_UsesToolCallsFinishReason()
+    {
+        ResponseResult response = new()
+        {
+            Id = "resp_1",
+            CreatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            Status = ResponseStatus.Completed,
+            Model = "gpt-test",
+        };
+        response.OutputItems.Add(ResponseItem.CreateFunctionCallItem(
+            "call_1",
+            "get_weather",
+            BinaryData.FromString("""{"city":"Paris"}""")));
+
+        ChatResponse chatResponse = response.AsChatResponse();
+
+        Assert.Equal(ChatFinishReason.ToolCalls, chatResponse.FinishReason);
     }
 
     /// <summary>
