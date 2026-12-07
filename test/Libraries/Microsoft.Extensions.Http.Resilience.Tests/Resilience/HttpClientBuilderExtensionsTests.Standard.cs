@@ -274,7 +274,7 @@ public sealed partial class HttpClientBuilderExtensionsTests : IDisposable
         _builder.AddHttpMessageHandler(() => new TestHandlerStub((_, _) =>
         {
             attempts++;
-            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            var response = new HttpResponseMessage((HttpStatusCode)429);
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
             return Task.FromResult(response);
         }));
@@ -283,7 +283,7 @@ public sealed partial class HttpClientBuilderExtensionsTests : IDisposable
         using var response = await SendRequest(client, "https://dummy", asynchronous: true);
 
         attempts.Should().Be(1);
-        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        response.StatusCode.Should().Be((HttpStatusCode)429);
     }
 
     [Fact]
