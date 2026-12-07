@@ -573,6 +573,43 @@ public class OpenTelemetryChatClientTests
             """), ReplaceWhitespace(outputMessages));
     }
 
+    [Fact]
+    public async Task EmptyTextReasoningContent_SerializedAsReasoningWithoutProtectedData()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(
+                ChatRole.Assistant,
+                [
+                    new TextReasoningContent("") { ProtectedData = "ENCRYPTED-REASONING-BLOB" },
+                    new TextContent("Hello!"),
+                ]))),
+        };
+
+        using var chatClient = innerClient.AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance => instance.EnableSensitiveData = true)
+            .Build();
+
+        await chatClient.GetResponseAsync("Hi");
+
+        var activity = Assert.Single(activities);
+        string outputMessages = Assert.IsType<string>(activity.GetTagItem("gen_ai.output.messages"));
+        Assert.DoesNotContain("ENCRYPTED-REASONING-BLOB", outputMessages);
+        Assert.DoesNotContain("protectedData", outputMessages);
+
+        using var json = JsonDocument.Parse(outputMessages);
+        JsonElement part = json.RootElement[0].GetProperty("parts")[0];
+        Assert.Equal("reasoning", part.GetProperty("type").GetString());
+        Assert.Equal(string.Empty, part.GetProperty("content").GetString());
+    }
+
     [Theory]
     [InlineData("application/pdf", "application")]
     [InlineData("application/json", "application")]
