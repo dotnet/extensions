@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -256,6 +257,33 @@ public sealed partial class HttpClientBuilderExtensionsTests : IDisposable
 
         await SendRequest(client, "https://dummy", asynchronous);
         requests.Should().HaveCount(11);
+    }
+
+    [Fact]
+    public async Task AddStandardResilienceHandler_RetryAfterLongerThanTotalTimeout_DoesNotRetry()
+    {
+        var attempts = 0;
+
+        _builder.AddStandardResilienceHandler(options =>
+        {
+            options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(1);
+            options.AttemptTimeout.Timeout = TimeSpan.FromMilliseconds(100);
+            options.Retry.MaxRetryAttempts = 1;
+        });
+
+        _builder.AddHttpMessageHandler(() => new TestHandlerStub((_, _) =>
+        {
+            attempts++;
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
+            return Task.FromResult(response);
+        }));
+
+        using var client = CreateClient();
+        using var response = await SendRequest(client, "https://dummy", asynchronous: true);
+
+        attempts.Should().Be(1);
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
     }
 
     [Fact]

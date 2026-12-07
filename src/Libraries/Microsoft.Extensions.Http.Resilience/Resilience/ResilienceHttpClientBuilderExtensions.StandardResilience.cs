@@ -2,7 +2,9 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
@@ -78,6 +80,25 @@ public static partial class ResilienceHttpClientBuilderExtensions
 
             var monitor = context.ServiceProvider.GetRequiredService<IOptionsMonitor<HttpStandardResilienceOptions>>();
             var options = monitor.Get(optionsName);
+
+            // A Retry-After delay that cannot fit within the total request timeout cannot lead to a
+            // successful retry. Skip the retry and let the original response surface immediately.
+            var retryOptions = options.Retry;
+            if (retryOptions.ShouldRetryAfterHeader && retryOptions.ShouldHandle is { } shouldHandle)
+            {
+                TimeSpan totalRequestTimeout = options.TotalRequestTimeout.Timeout;
+                retryOptions.ShouldHandle = args =>
+                {
+                    if (args.Outcome.Result is HttpResponseMessage response
+                        && RetryAfterHelper.TryParse(response, TimeProvider.System, out TimeSpan retryAfter)
+                        && retryAfter >= totalRequestTimeout)
+                    {
+                        return new ValueTask<bool>(false);
+                    }
+
+                    return shouldHandle(args);
+                };
+            }
 
             _ = builder
                 .AddRateLimiter(options.RateLimiter)
