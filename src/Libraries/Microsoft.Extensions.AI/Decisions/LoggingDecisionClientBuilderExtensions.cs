@@ -41,16 +41,16 @@ public static class LoggingDecisionClientBuilderExtensions
 
         return builder.Use((innerClient, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingDecisionClient will end up
             // being an expensive nop, so skip adding it and just return the inner client.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerClient;
             }
 
-            var client = new LoggingDecisionClient(innerClient, loggerFactory.CreateLogger(typeof(LoggingDecisionClient)));
+            var client = new LoggingDecisionClient(innerClient, resolvedLoggerFactory.CreateLogger(typeof(LoggingDecisionClient)));
             configure?.Invoke(client);
             return client;
         });

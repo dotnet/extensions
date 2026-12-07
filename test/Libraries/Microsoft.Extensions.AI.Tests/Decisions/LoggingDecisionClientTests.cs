@@ -46,6 +46,23 @@ public class LoggingDecisionClientTests
     }
 
     [Fact]
+    public void UseLogging_ResolvesLoggerFactoryPerBuild()
+    {
+        using var innerClient = new TestDecisionClient();
+        var builder = innerClient.AsBuilder().UseLogging();
+
+        ServiceCollection nullLoggingServices = new();
+        nullLoggingServices.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        using var nullServices = nullLoggingServices.BuildServiceProvider();
+        Assert.Null(builder.Build(nullServices).GetService(typeof(LoggingDecisionClient)));
+
+        ServiceCollection fakeLoggingServices = new();
+        fakeLoggingServices.AddFakeLogging();
+        using var fakeServices = fakeLoggingServices.BuildServiceProvider();
+        Assert.NotNull(builder.Build(fakeServices).GetService(typeof(LoggingDecisionClient)));
+    }
+
+    [Fact]
     public void UseLogging_InvokesConfigure()
     {
         using var innerClient = new TestDecisionClient();
