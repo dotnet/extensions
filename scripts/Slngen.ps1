@@ -25,6 +25,8 @@
     Exclude paths from search for project files.
 .PARAMETER Quiet
     Minimizes console output.
+.PARAMETER Launch
+    Open the generated solution in Visual Studio. By default, only generate the solution.
 .PARAMETER MsBuildParams
     Parameters passed to MSBuild with slngen.
 .PARAMETER RepositoryPath
@@ -41,7 +43,7 @@
 .EXAMPLE
     PS> .\Slngen.ps1
 .EXAMPLE
-    PS> .\Slngen.ps1 -NoLaunch
+    PS> .\Slngen.ps1 -All -Launch
 .EXAMPLE
     PS> .\Slngen.ps1 -All -OutSln "myDirectory/MySolution.sln"
 .EXAMPLE
@@ -65,8 +67,8 @@ param (
     [switch]$Folders = $false,
     [Parameter(Mandatory = $false, HelpMessage="Path to exclude from search for project files. Must be repo root folder based.")]
     [string[]]$ExcludePaths = @('src\Tools\MutationTesting\samples\', 'src\ProjectTemplates\**\src\', 'test\**\Snapshots'),
-    [Parameter(Mandatory = $false, HelpMessage="Don't launch Visual Studio.")]
-    [switch]$NoLaunch = $false,
+    [Parameter(Mandatory = $false, HelpMessage="Launch Visual Studio.")]
+    [switch]$Launch = $false,
     [Parameter(Mandatory = $false, HelpMessage="Minimizes console output.")]
     [switch]$Quiet = $false,
     [Parameter(Mandatory = $false, HelpMessage="Output file name.")]
@@ -101,7 +103,7 @@ function Invoke-SlngenExe
         [Parameter(Mandatory = $true)]
         $Globs,
         [Parameter(Mandatory = $true)]
-        $NoLaunch,
+        $Launch,
         [Parameter(Mandatory = $true)]
         [AllowNull()]
         $Exclude,
@@ -118,7 +120,7 @@ function Invoke-SlngenExe
     dotnet tool restore --verbosity minimal | Out-Null
     $process = Start-Process `
         -FilePath 'dotnet' `
-        -ArgumentList @("slngen", "--folders $Folders", "--collapsefolders $Folders", "--ignoreMainProject", "--nologo", "-o $OutSln", "$Globs", "--launch $(!$NoLaunch) $Exclude $ConsoleOutput $MSBuild") `
+        -ArgumentList @("slngen", "--folders $Folders", "--collapsefolders $Folders", "--ignoreMainProject", "--nologo", "-o $OutSln", "$Globs", "--launch $Launch $Exclude $ConsoleOutput $MSBuild") `
         -Wait `
         -PassThru `
         -NoNewWindow;
@@ -213,7 +215,7 @@ try {
     $dotnetRoot = InitializeDotNetCli -install:$true
     Write-Verbose ".NET root: $dotnetRoot"
 
-    Invoke-SlngenExe -Folders $Folders -OutSln "`"$OutSlnPath`"" -Globs $Globs -NoLaunch $NoLaunch -Exclude $Exclude -ConsoleOutput $ConsoleOutput -MSBuild $MSBuild
+    Invoke-SlngenExe -Folders $Folders -OutSln "`"$OutSlnPath`"" -Globs $Globs -Launch $Launch -Exclude $Exclude -ConsoleOutput $ConsoleOutput -MSBuild $MSBuild
 }
 finally {
     Pop-Location -ErrorAction SilentlyContinue

@@ -42,6 +42,7 @@ This repository does NOT contain a single solution file. Instead, use the slngen
     - `./build.sh --vs '*'` (all projects - escape asterisk)
   - Creates `SDK.sln` in repository root
   - Also performs restore operation
+  - Does not launch an IDE. On Windows, use `.\build.cmd -vs <keywords> -launch` to explicitly open Visual Studio; `-launch` is only valid with `-vs`.
   - **NEVER CANCEL**: Takes 5-15 minutes depending on filter scope. Set timeout to 30+ minutes.
 
 - **Open in Visual Studio Code**: `./start-code.sh` (Linux/Mac) or `start-code.cmd` (Windows)
