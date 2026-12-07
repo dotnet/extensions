@@ -296,7 +296,7 @@ public class ServiceEndpointResolverTests
     {
         var logProvider = new CollectingLoggerProvider();
         var changeTokenSource = new CancellationTokenSource();
-        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var innerResolver = new FakeEndpointResolver(
             resolveAsync: async (collection, ct) =>
@@ -308,7 +308,7 @@ public class ServiceEndpointResolverTests
                     return;
                 }
 
-                refreshStarted.TrySetResult();
+                refreshStarted.TrySetResult(true);
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
             },
             disposeAsync: () => default);
@@ -329,7 +329,8 @@ public class ServiceEndpointResolverTests
             // Trigger a background refresh via the change token, then dispose
             // the watcher while the refresh is waiting on the token.
             changeTokenSource.Cancel();
-            await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await refreshStarted.Task.WaitAsync(timeout.Token);
         }
 
         // Disposal cancelled the refresh; that cancellation must not be
