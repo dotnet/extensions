@@ -44,13 +44,3 @@ steps:
   - pwsh: |
         $(Build.SourcesDirectory)/eng/scripts/ValidateProjectCoverage.ps1 -CoberturaReportXml $(Build.SourcesDirectory)/merged.cobertura.xml
     displayName: Check per-project coverage
-
-  - ${{ if and(eq(variables['System.TeamProject'], 'public'), eq(variables['Build.Reason'], 'PullRequest')) }}:
-    - task: GitHubComment@0
-      condition: always()
-      inputs:
-        gitHubConnection: dotnet-comment-bot-service-connection
-        repositoryName: '$(Build.Repository.Name)'
-        id: $(System.PullRequest.PullRequestNumber)
-      displayName: Report coverage to GitHub
-      continueOnError: 'true' # Avoid failing the build if the GitHub comment posting failed
