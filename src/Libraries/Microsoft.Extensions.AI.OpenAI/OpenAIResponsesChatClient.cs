@@ -133,18 +133,23 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     {
         OpenAIClientExtensions.AddOpenAIResponseAttributes(responseResult.ServiceTier?.ToString(), systemFingerprint: null);
 
+        // Streaming responses derive the default finish reason when the completed event arrives.
+        // Apply the same fallback for non-streaming completed responses so both paths report the
+        // same ChatResponse.FinishReason.
+        bool hasFunctionCall = responseResult.OutputItems?.Any(item => item is FunctionCallResponseItem) == true;
+        ChatFinishReason? finishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason);
+        if (finishReason is null && responseResult.Status == ResponseStatus.Completed)
+        {
+            finishReason = hasFunctionCall ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop;
+        }
+
         // Convert and return the results.
         ChatResponse response = new()
         {
             ConversationId = IsStoredOutputDisabled(openAIOptions, responseResult) ? null : (conversationId ?? responseResult.Id),
             CreatedAt = responseResult.CreatedAt,
             ContinuationToken = CreateContinuationToken(responseResult),
-            FinishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason) ??
-                (responseResult.Status == ResponseStatus.Completed
-                    ? (responseResult.OutputItems?.Any(static item => item is FunctionCallResponseItem) is true
-                        ? ChatFinishReason.ToolCalls
-                        : ChatFinishReason.Stop)
-                    : null),
+            FinishReason = finishReason,
             ModelId = responseResult.Model,
             RawRepresentation = responseResult,
             ResponseId = responseResult.Id,
