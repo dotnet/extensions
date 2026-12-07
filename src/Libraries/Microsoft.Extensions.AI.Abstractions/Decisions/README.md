@@ -133,3 +133,5 @@ An `IDecisionClient` implementation:
 - Reports distributions using the requested candidate and level IDs, as the provider reported them. It doesn't need to fill in, reorder, or renormalize them.
 - Lets provider and transport exceptions for whole-request failures propagate unchanged, consistent with `IChatClient` implementations.
 - Uses `DecisionOptions.RawRepresentationFactory` to let callers supply provider-specific request options.
+
+To add behavior around an existing client, such as logging or default options, derive from `DelegatingDecisionClient`. It forwards every call to an inner client, and `GetService` returns the client itself or asks the inner client. `Microsoft.Extensions.AI` uses it for `DecisionClientBuilder` middleware.

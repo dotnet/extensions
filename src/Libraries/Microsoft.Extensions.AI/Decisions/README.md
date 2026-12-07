@@ -143,6 +143,29 @@ AIFunction escalation = escalationDefinition.AsAIFunction<SupportTicket>(decisio
 
 The function serializes the state with the definition's `SerializerOptions`, the same as `GetDecisionAsync`, so those options must contain contracts for both the state and result types.
 
+## Pipelines and dependency injection
+
+Like the other `Microsoft.Extensions.AI` clients, a decision client can be wrapped in middleware with a `DecisionClientBuilder` and registered with dependency injection. `AddDecisionClient` and `AddKeyedDecisionClient` register the built pipeline as `IDecisionClient`, which is a singleton by default:
+
+```csharp
+builder.Services.AddDecisionClient(services => CreateProviderDecisionClient())
+    .ConfigureOptions(options => options.ModelId ??= "decision-model")
+    .UseLogging();
+```
+
+`ConfigureOptions` runs a callback on a clone of each call's `DecisionOptions`, or on new options when the caller passes none. `UseLogging` uses the registered `ILoggerFactory` unless you supply one. It logs invocations, completions, cancellations, and failures at `Debug` and `Error`. It logs the serialized request, options, and response only at `Trace`, because they contain the state and contents that are sent to the provider. Enable `Trace` only when that data is safe to log.
+
+To build a pipeline without dependency injection, start from an existing client:
+
+```csharp
+IDecisionClient client = providerClient
+    .AsBuilder()
+    .UseLogging(loggerFactory)
+    .Build();
+```
+
+The typed `GetDecisionAsync` overloads and `AsAIFunction` work with any `IDecisionClient`, including a built pipeline. To write custom middleware, derive from `DelegatingDecisionClient` and add it with `DecisionClientBuilder.Use`.
+
 Like the typed `GetDecisionAsync` overloads, the function throws `DecisionUnansweredException` when a bound question is unanswered. To let the model see partial answers, expose the untyped call with `AIFunctionFactory.Create` and return what was answered together with the unanswered question IDs:
 
 ```csharp
