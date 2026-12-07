@@ -24,10 +24,11 @@ trigger:
       - THIRD-PARTY-NOTICES.TXT
 
 pr:
+  # Validate PRs targeting any branch, including stacked PRs that target another PR's branch.
+  # GitHub retargets those PRs to main when their base merges, and they can merge before a new build runs.
   branches:
     include:
-      - main
-      - release/*
+      - '*'
   paths:
     include:
       - '*'
