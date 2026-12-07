@@ -96,9 +96,9 @@ if [[ "$filter" == true ]]; then
   script=$(realpath $DIR/../scripts/Slngen.ps1)
 
   if [[ "$keywords" == '*' ]]; then
-    pwsh -Command "&{ $script -All -OutSln SDK.sln -NoLaunch }"
+    pwsh -Command "&{ $script -All -OutSln SDK.sln }"
   else
-    pwsh -Command "&{ $script -Keywords $keywords -OutSln SDK.sln -NoLaunch }"
+    pwsh -Command "&{ $script -Keywords $keywords -OutSln SDK.sln }"
   fi
 
   # We generated a new solution and we'll need to restore it before it's usable.
