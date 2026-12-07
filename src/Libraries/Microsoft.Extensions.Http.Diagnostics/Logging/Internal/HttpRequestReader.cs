@@ -24,9 +24,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
     private readonly IHttpHeadersReader _httpHeadersReader;
     private readonly IOutgoingRequestContext _requestMetadataContext;
     private readonly HttpDependencyMetadataResolver? _dependencyMetadataResolver;
-    private readonly IDisposable? _optionsChangeRegistration;
-    private volatile bool _disposed;
-    private State _state;
+    private ReloadableState<State> _state;
 
     public HttpRequestReader(
         IServiceProvider serviceProvider,
@@ -44,15 +42,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
               requestMetadataContext,
               dependencyMetadataResolver)
     {
-        // Rebuild the snapshot when the options for this instance change. The callback receives the
-        // name of the changed options instance, so keyed readers only rebuild for their own client.
-        _optionsChangeRegistration = optionsMonitor.OnChange((_, name) =>
-        {
-            if (name == (serviceKey ?? Options.Options.DefaultName))
-            {
-                Volatile.Write(ref _state, CreateState(optionsMonitor.GetKeyedOrCurrent(serviceKey)));
-            }
-        });
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
 
     internal HttpRequestReader(
@@ -70,19 +60,10 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
         _requestMetadataContext = requestMetadataContext;
         _dependencyMetadataResolver = dependencyMetadataResolver;
 
-        _state = CreateState(options);
+        _state = new ReloadableState<State>(CreateState(options));
     }
 
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _optionsChangeRegistration?.Dispose();
-    }
+    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(options);
 
@@ -144,7 +125,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
         List<KeyValuePair<string, string>>? responseHeadersBuffer,
         CancellationToken cancellationToken)
     {
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
 
         if (state.LogResponseHeaders)
         {
@@ -164,7 +145,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
             List<KeyValuePair<string, string>>? requestHeadersBuffer, CancellationToken
             cancellationToken)
     {
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
 
         logRecord.Host = request.RequestUri?.Host ?? TelemetryConstants.Unknown;
         logRecord.Method = request.Method;

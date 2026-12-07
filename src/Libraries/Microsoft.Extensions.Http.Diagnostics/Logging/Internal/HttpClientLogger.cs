@@ -27,12 +27,10 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
     private readonly ObjectPool<LogRecord> _logRecordPool =
         PoolFactory.CreateResettingPool<LogRecord>();
 
-    private readonly IDisposable? _optionsChangeRegistration;
-    private volatile bool _disposed;
     private ILogger<HttpClientLogger> _logger;
     private IHttpRequestReader _httpRequestReader;
     private IHttpClientLogEnricher[] _enrichers;
-    private State _state;
+    private ReloadableState<State> _state;
 
     public HttpClientLogger(
         IServiceProvider serviceProvider,
@@ -46,15 +44,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
               enrichers,
               optionsMonitor.GetKeyedOrCurrent(serviceKey))
     {
-        // Rebuild the snapshot when the options for this instance change. The callback receives the
-        // name of the changed options instance, so keyed loggers only rebuild for their own client.
-        _optionsChangeRegistration = optionsMonitor.OnChange((_, name) =>
-        {
-            if (name == (serviceKey ?? Options.Options.DefaultName))
-            {
-                Volatile.Write(ref _state, CreateState(optionsMonitor.GetKeyedOrCurrent(serviceKey)));
-            }
-        });
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
 
     internal HttpClientLogger(
@@ -66,19 +56,10 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
         _logger = logger;
         _httpRequestReader = httpRequestReader;
         _enrichers = enrichers.Where(static x => x is not null).ToArray();
-        _state = CreateState(options);
+        _state = new ReloadableState<State>(CreateState(options));
     }
 
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _optionsChangeRegistration?.Dispose();
-    }
+    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(
         options.LogRequestStart,
@@ -111,7 +92,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
 
     public async ValueTask<object?> LogRequestStartAsync(HttpRequestMessage request, CancellationToken cancellationToken = default)
     {
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
         var logRecord = _logRecordPool.Get();
 
         List<KeyValuePair<string, string>>? requestHeadersBuffer = null;
@@ -201,7 +182,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
         TimeSpan elapsed,
         CancellationToken cancellationToken)
     {
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
 
         if (context is not LogRecord logRecord)
         {

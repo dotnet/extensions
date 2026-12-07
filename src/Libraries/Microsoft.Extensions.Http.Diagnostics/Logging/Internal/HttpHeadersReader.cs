@@ -6,7 +6,6 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Threading;
 using Microsoft.Extensions.Compliance.Classification;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -17,36 +16,15 @@ namespace Microsoft.Extensions.Http.Logging.Internal;
 internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
 {
     private readonly IHttpHeadersRedactor _redactor;
-    private readonly IDisposable? _optionsChangeRegistration;
-    private volatile bool _disposed;
-    private State _state;
+    private readonly ReloadableState<State> _state;
 
     public HttpHeadersReader(IOptionsMonitor<LoggingOptions> optionsMonitor, IHttpHeadersRedactor redactor, [ServiceKey] string? serviceKey = null)
     {
         _redactor = redactor;
-        _state = CreateState(optionsMonitor.GetKeyedOrCurrent(serviceKey));
-
-        // Rebuild the snapshot when the options for this instance change. The callback receives the
-        // name of the changed options instance, so keyed readers only rebuild for their own client.
-        _optionsChangeRegistration = optionsMonitor.OnChange((_, name) =>
-        {
-            if (name == (serviceKey ?? Options.Options.DefaultName))
-            {
-                Volatile.Write(ref _state, CreateState(optionsMonitor.GetKeyedOrCurrent(serviceKey)));
-            }
-        });
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
 
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _optionsChangeRegistration?.Dispose();
-    }
+    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(
         options.RequestHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
@@ -67,7 +45,7 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
             RequestHeadersToLog = requestHeadersToLog;
             ResponseHeadersToLog = responseHeadersToLog;
             LogContentHeaders = logContentHeaders;
-#if NET6_0_OR_GREATER
+#if NET
             HeadersCountThreshold = RequestHeadersToLog.Count;
 #endif
         }
@@ -78,7 +56,7 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
 
         public bool LogContentHeaders { get; }
 
-#if NET6_0_OR_GREATER
+#if NET
         public int HeadersCountThreshold { get; }
 #endif
     }
@@ -90,7 +68,7 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
             return;
         }
 
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
         ReadHeaders(request.Headers, state.RequestHeadersToLog, destination, state);
         if (state.LogContentHeaders && request.Content is not null)
         {
@@ -105,10 +83,10 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
             return;
         }
 
-        var state = Volatile.Read(ref _state);
+        var state = _state.Current;
         ReadHeaders(response.Headers, state.ResponseHeadersToLog, destination, state);
         if (state.LogContentHeaders
-#if !NET6_0_OR_GREATER
+#if !NET
             && response.Content is not null
 #endif
             )
@@ -122,7 +100,7 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
 
     private void ReadHeaders(HttpHeaders headers, FrozenDictionary<string, DataClassification> headersToLog, List<KeyValuePair<string, string>> destination, State state)
     {
-#if NET6_0_OR_GREATER
+#if NET
         var headersCount = headers.NonValidated.Count;
         if (headersCount == 0)
         {
