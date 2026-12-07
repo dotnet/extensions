@@ -282,7 +282,7 @@ public class HeaderChunkerTests
         // newlines it inserts between them, so a chunk holding many short
         // elements came out over the limit by one token per element.
         Tokenizer tokenizer = TiktokenTokenizer.CreateForModel("gpt-4");
-        const int maxTokensPerChunk = 20;
+        const int MaxTokensPerChunk = 20;
 
         IngestionDocument doc = new("manyShortParagraphs");
         IngestionDocumentSection section = new();
@@ -294,11 +294,11 @@ public class HeaderChunkerTests
 
         doc.Sections.Add(section);
 
-        HeaderChunker chunker = new(new(tokenizer) { MaxTokensPerChunk = maxTokensPerChunk });
+        HeaderChunker chunker = new(new(tokenizer) { MaxTokensPerChunk = MaxTokensPerChunk });
         IReadOnlyList<IngestionChunk<string>> chunks = await chunker.ProcessAsync(doc).ToListAsync();
 
         Assert.True(chunks.Count > 1, "The document must split into several chunks for this test to say anything.");
-        Assert.All(chunks, chunk => Assert.InRange(tokenizer.CountTokens(chunk.Content), 1, maxTokensPerChunk));
+        Assert.All(chunks, chunk => Assert.InRange(tokenizer.CountTokens(chunk.Content), 1, MaxTokensPerChunk));
     }
 
     // We need plenty of more tests here, especially for edge cases:
