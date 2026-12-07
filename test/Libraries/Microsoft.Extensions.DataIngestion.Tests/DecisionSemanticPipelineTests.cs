@@ -53,7 +53,7 @@ public sealed class DecisionSemanticPipelineTests
                 new MarkdownReader(),
                 CreateChunker(),
                 writer,
-                CreateOptions());
+                new IngestionPipelineOptions { ActivitySourceName = nameof(DecisionSemanticPipelineTests) });
             pipeline.ChunkProcessors.Add(new MetadataSeedProcessor());
             pipeline.ChunkProcessors.Add(
                 new SemanticDecisionChunkProcessor(decisionClient, DecisionPipelineJsonContext.Default.Options));
@@ -104,7 +104,7 @@ public sealed class DecisionSemanticPipelineTests
                 new MarkdownReader(),
                 CreateChunker(),
                 writer,
-                CreateOptions());
+                new IngestionPipelineOptions { ActivitySourceName = nameof(DecisionSemanticPipelineTests) });
             pipeline.ChunkProcessors.Add(
                 new SemanticDecisionChunkProcessor(decisionClient, DecisionPipelineJsonContext.Default.Options));
 
@@ -134,12 +134,6 @@ public sealed class DecisionSemanticPipelineTests
 
         }
     }
-
-    // Use a dedicated activity source so these pipelines don't leak into IngestionPipelineTests' tracer.
-    private static IngestionPipelineOptions CreateOptions() => new()
-    {
-        ActivitySourceName = nameof(DecisionSemanticPipelineTests),
-    };
 
     private static IngestionChunker<string> CreateChunker() =>
         new HeaderChunker(new(TiktokenTokenizer.CreateForModel("gpt-4")));
