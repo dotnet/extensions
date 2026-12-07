@@ -832,7 +832,7 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
 
             if (!string.IsNullOrWhiteSpace(response.Status))
             {
-                _ = activity.AddTag(OpenTelemetryConsts.GenAI.Response.FinishReasons, $"[\"{response.Status}\"]");
+                _ = activity.AddTag(OpenTelemetryConsts.GenAI.Response.FinishReasons, new[] { response.Status });
             }
 
             if (response.Usage is { } responseUsage)
