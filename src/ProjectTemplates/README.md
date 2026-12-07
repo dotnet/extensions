@@ -30,7 +30,7 @@ However, CG can't detect JS dependencies by scanning execution test output, beca
 By default the templates use just-built versions of library packages from this repository, so NuGet packages must be produced before the templates can be run:
 
 ```pwsh
-.\build.cmd -vs AI -noLaunch # Generate an SDK.sln for projects matching the AI filter
+.\build.cmd -vs AI           # Generate an SDK.sln for projects matching the AI filter
 .\build.cmd -build -pack     # Build a NuGet package for each project in the generated SDK.sln
 ```
 
