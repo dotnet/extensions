@@ -729,6 +729,64 @@ public class OpenTelemetryChatClientTests
                 """), ReplaceWhitespace(inputMessages));
     }
 
+    [Fact]
+    public async Task EmptyTextReasoningContent_SerializedAsReasoningPartWithoutProtectedData()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = async (messages, options, cancellationToken) =>
+            {
+                await Task.Yield();
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [
+                    new TextReasoningContent("") { ProtectedData = "ENCRYPTED-REASONING-BLOB" },
+                    new TextContent("Hello!"),
+                ]));
+            },
+        };
+
+        using var chatClient = innerClient
+            .AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance =>
+            {
+                instance.EnableSensitiveData = true;
+                instance.JsonSerializerOptions = TestJsonSerializerContext.Default.Options;
+            })
+            .Build();
+
+        var response = await chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "Hi")]);
+        Assert.NotNull(response);
+
+        var activity = Assert.Single(activities);
+        Assert.NotNull(activity);
+
+        var outputMessages = activity.Tags.First(kvp => kvp.Key == "gen_ai.output.messages").Value;
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "assistant",
+                "parts": [
+                  {
+                    "type": "reasoning",
+                    "content": ""
+                  },
+                  {
+                    "type": "text",
+                    "content": "Hello!"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(outputMessages));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
