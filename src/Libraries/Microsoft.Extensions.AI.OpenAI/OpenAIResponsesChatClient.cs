@@ -139,7 +139,12 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             ConversationId = IsStoredOutputDisabled(openAIOptions, responseResult) ? null : (conversationId ?? responseResult.Id),
             CreatedAt = responseResult.CreatedAt,
             ContinuationToken = CreateContinuationToken(responseResult),
-            FinishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason),
+            FinishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason) ??
+                (responseResult.Status == ResponseStatus.Completed
+                    ? (responseResult.OutputItems?.Any(static item => item is FunctionCallResponseItem) is true
+                        ? ChatFinishReason.ToolCalls
+                        : ChatFinishReason.Stop)
+                    : null),
             ModelId = responseResult.Model,
             RawRepresentation = responseResult,
             ResponseId = responseResult.Id,
