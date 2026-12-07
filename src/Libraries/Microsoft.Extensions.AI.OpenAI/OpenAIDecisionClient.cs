@@ -352,10 +352,8 @@ internal sealed class OpenAIDecisionClient : IDecisionClient
         List<DecisionProbability> probabilities = [];
         foreach (DecisionsScoreProbability probability in answer.Probabilities)
         {
-            if (probability.Label is string label)
-            {
-                AddOrReplace(probabilities, new DecisionProbability(label, ToDouble(probability.Probability)));
-            }
+            string label = probability.Label ?? throw new InvalidOperationException("The OpenAI decision response contains a score probability without a level ID.");
+            AddOrReplace(probabilities, new DecisionProbability(label, ToDouble(probability.Probability)));
         }
 
         if (double.IsNaN(answer.Score) || double.IsInfinity(answer.Score))
