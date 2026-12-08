@@ -41,16 +41,16 @@ public static class LoggingImageGeneratorBuilderExtensions
 
         return builder.Use((innerGenerator, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingImageGenerator will end up
             // being an expensive nop, so skip adding it and just return the inner generator.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerGenerator;
             }
 
-            var imageGenerator = new LoggingImageGenerator(innerGenerator, loggerFactory.CreateLogger(typeof(LoggingImageGenerator)));
+            var imageGenerator = new LoggingImageGenerator(innerGenerator, resolvedLoggerFactory.CreateLogger(typeof(LoggingImageGenerator)));
             configure?.Invoke(imageGenerator);
             return imageGenerator;
         });
