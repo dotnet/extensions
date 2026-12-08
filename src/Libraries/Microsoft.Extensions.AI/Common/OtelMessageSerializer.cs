@@ -66,7 +66,7 @@ internal static class OtelMessageSerializer
                 {
                     // These are all specified in the convention:
 
-                    case TextContent tc when !string.IsNullOrWhiteSpace(tc.Text):
+                    case TextContent tc:
                         m.Parts.Add(new OtelGenericPart { Content = tc.Text });
                         break;
 
@@ -222,28 +222,11 @@ internal static class OtelMessageSerializer
                         break;
 
                     default:
-                        JsonElement element = _emptyObject;
-                        try
-                        {
-                            JsonTypeInfo? unknownContentTypeInfo =
-                                customContentSerializerOptions?.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? ctsi) is true ? ctsi :
-                                DefaultOptions.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? dtsi) ? dtsi :
-                                null;
-
-                            if (unknownContentTypeInfo is not null)
-                            {
-                                element = JsonSerializer.SerializeToElement(content, unknownContentTypeInfo);
-                            }
-                        }
-                        catch
-                        {
-                            // Ignore the contents of any parts that can't be serialized.
-                        }
-
+                        JsonElement element = SerializeUnknownContent(content, customContentSerializerOptions);
                         m.Parts.Add(new OtelGenericPart
                         {
                             Type = content.GetType().FullName!,
-                            Content = element,
+                            Content = element.ValueKind != JsonValueKind.Undefined ? element : _emptyObject,
                         });
                         break;
                 }
@@ -253,6 +236,35 @@ internal static class OtelMessageSerializer
         }
 
         return JsonSerializer.Serialize(output, DefaultOptions.GetTypeInfo(typeof(IList<object>)));
+    }
+
+    /// <summary>Serializes custom content without falling back to whole-object serialization for built-in content.</summary>
+    internal static JsonElement SerializeUnknownContent(AIContent content, JsonSerializerOptions? customContentSerializerOptions)
+    {
+        // Built-in content may contain provider-only data and must use an explicit telemetry projection.
+        if (content.GetType().Assembly == typeof(AIContent).Assembly)
+        {
+            return _emptyObject;
+        }
+
+        try
+        {
+            JsonTypeInfo? unknownContentTypeInfo =
+                customContentSerializerOptions?.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? ctsi) is true ? ctsi :
+                DefaultOptions.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? dtsi) ? dtsi :
+                null;
+
+            if (unknownContentTypeInfo is not null)
+            {
+                return JsonSerializer.SerializeToElement(content, unknownContentTypeInfo);
+            }
+        }
+        catch
+        {
+            // Ignore the contents of any parts that can't be serialized.
+        }
+
+        return default;
     }
 
     /// <summary>Derives the OTel <c>modality</c> classifier from a media type's top-level type.</summary>

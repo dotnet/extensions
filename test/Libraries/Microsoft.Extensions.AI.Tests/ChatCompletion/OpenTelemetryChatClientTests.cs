@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -788,6 +789,105 @@ public class OpenTelemetryChatClientTests
     }
 
     [Theory]
+    [InlineData(null, false, false)]
+    [InlineData("", false, false)]
+    [InlineData(" \t\r\n", false, false)]
+    [InlineData(null, true, false)]
+    [InlineData("", true, false)]
+    [InlineData(" \t\r\n", true, false)]
+    [InlineData("", false, true)]
+    [InlineData("", true, true)]
+    public async Task ContentParts_DoNotSerializeProviderData(string? text, bool streaming, bool useCustomConverter)
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new TextContent(text) { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TextReasoningContent(text)
+            {
+                ProtectedData = "PROTECTED-REASONING",
+                AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" },
+            },
+            new AIContent { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new WebSearchToolCallContent("search-call") { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TestTelemetryContent { DisplayText = "CUSTOM-CONTENT", ProviderData = "PROVIDER-ONLY-DATA" },
+        ];
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))),
+            GetStreamingResponseAsyncCallback = (_, _, _) => StreamResponseAsync(),
+        };
+
+        async IAsyncEnumerable<ChatResponseUpdate> StreamResponseAsync()
+        {
+            await Task.Yield();
+            yield return new(ChatRole.Assistant, contents);
+        }
+
+        var serializerOptions = new JsonSerializerOptions(TestJsonSerializerContext.Default.Options)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        };
+        if (useCustomConverter)
+        {
+            serializerOptions.Converters.Add(new ProviderContentConverter());
+            serializerOptions.Converters.Add(new TestTelemetryContent.Converter());
+        }
+
+        using var chatClient = innerClient.AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance =>
+            {
+                instance.EnableSensitiveData = true;
+                instance.JsonSerializerOptions = serializerOptions;
+            })
+            .Build();
+
+        ChatMessage[] messages = [new(ChatRole.User, contents)];
+        if (streaming)
+        {
+            await foreach (var update in chatClient.GetStreamingResponseAsync(messages))
+            {
+                await Task.Yield();
+            }
+        }
+        else
+        {
+            await chatClient.GetResponseAsync(messages);
+        }
+
+        var activity = Assert.Single(activities);
+        foreach (string attribute in new[] { "gen_ai.input.messages", "gen_ai.output.messages" })
+        {
+            string telemetry = Assert.IsType<string>(activity.GetTagItem(attribute));
+            Assert.DoesNotContain("PROTECTED-REASONING", telemetry);
+            Assert.DoesNotContain("PROVIDER-ONLY-DATA", telemetry);
+            using var json = JsonDocument.Parse(telemetry);
+            var parts = json.RootElement[0].GetProperty("parts");
+            Assert.Equal(5, parts.GetArrayLength());
+            Assert.Equal("text", parts[0].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[0].GetProperty("content").GetString());
+            Assert.Equal("reasoning", parts[1].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[1].GetProperty("content").GetString());
+            Assert.Equal(typeof(AIContent).FullName, parts[2].GetProperty("type").GetString());
+            Assert.Equal("{}", parts[2].GetProperty("content").GetRawText());
+            Assert.Equal(typeof(WebSearchToolCallContent).FullName, parts[3].GetProperty("type").GetString());
+            Assert.Equal("{}", parts[3].GetProperty("content").GetRawText());
+            Assert.Equal(typeof(TestTelemetryContent).FullName, parts[4].GetProperty("type").GetString());
+            Assert.Equal("CUSTOM-CONTENT", parts[4].GetProperty("content").GetProperty(useCustomConverter ? "custom_text" : "display_text").GetString());
+        }
+
+        Assert.Contains("PROVIDER-ONLY-DATA", JsonSerializer.Serialize(contents[2], serializerOptions.GetTypeInfo(typeof(AIContent))));
+        Assert.Contains("PROTECTED-REASONING", JsonSerializer.Serialize(contents[1], serializerOptions.GetTypeInfo(typeof(TextReasoningContent))));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ServerToolCallContentTypes_SerializedCorrectly(bool streaming)
@@ -1145,6 +1245,15 @@ public class OpenTelemetryChatClientTests
     }
 
     private sealed class NonSerializableAIContent : AIContent;
+
+    private sealed class ProviderContentConverter : JsonConverter<WebSearchToolCallContent>
+    {
+        public override WebSearchToolCallContent? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, WebSearchToolCallContent value, JsonSerializerOptions options) =>
+            writer.WriteStringValue("PROVIDER-ONLY-DATA");
+    }
 
     private static string ReplaceWhitespace(string? input) => Regex.Replace(input ?? "", @"\s+", " ").Trim();
 

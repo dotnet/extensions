@@ -573,6 +573,97 @@ public class OpenTelemetryRealtimeClientTests
         yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" \t\r\n", false)]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData(" \t\r\n", true)]
+    public async Task ContentParts_DoNotSerializeProviderData(string? text, bool useCustomConverter)
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new TextContent(text) { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TextReasoningContent(text)
+            {
+                ProtectedData = "PROTECTED-REASONING",
+                AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" },
+            },
+            new AIContent { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TestTelemetryContent { DisplayText = "CUSTOM-CONTENT", ProviderData = "PROVIDER-ONLY-DATA" },
+        ];
+
+        await using var innerSession = new TestRealtimeClientSession
+        {
+            Options = new RealtimeSessionOptions { Model = "test-model" },
+            GetStreamingResponseAsyncCallback = _ => StreamResponseAsync(),
+        };
+
+        async IAsyncEnumerable<RealtimeServerMessage> StreamResponseAsync()
+        {
+            await Task.Yield();
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseCreated)
+            {
+                Items = [new RealtimeConversationItem(contents, role: ChatRole.Assistant)],
+            };
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+        }
+
+        var serializerOptions = new JsonSerializerOptions(TestJsonSerializerContext.Default.Options)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        };
+        if (useCustomConverter)
+        {
+            serializerOptions.Converters.Add(new TestTelemetryContent.Converter());
+        }
+
+        using var innerClient = new TestRealtimeClient(innerSession);
+        using var client = new OpenTelemetryRealtimeClient(innerClient, sourceName: sourceName)
+        {
+            EnableSensitiveData = true,
+            JsonSerializerOptions = serializerOptions,
+        };
+        await using var session = await client.CreateSessionAsync();
+
+        await session.SendAsync(new CreateConversationItemRealtimeClientMessage(new RealtimeConversationItem(contents, role: ChatRole.User)));
+        await foreach (var response in session.GetStreamingResponseAsync())
+        {
+            await Task.Yield();
+        }
+
+        Assert.Equal(2, activities.Count);
+        foreach (var (activity, attribute) in new[]
+        {
+            (activities[0], "gen_ai.input.messages"),
+            (activities[1], "gen_ai.output.messages"),
+        })
+        {
+            string telemetry = Assert.IsType<string>(activity.GetTagItem(attribute));
+            Assert.DoesNotContain("PROTECTED-REASONING", telemetry);
+            Assert.DoesNotContain("PROVIDER-ONLY-DATA", telemetry);
+            using var json = JsonDocument.Parse(telemetry);
+            var parts = json.RootElement[0].GetProperty("parts");
+            Assert.Equal(4, parts.GetArrayLength());
+            Assert.Equal("text", parts[0].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[0].GetProperty("content").GetString());
+            Assert.Equal("reasoning", parts[1].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[1].GetProperty("content").GetString());
+            Assert.Equal(nameof(AIContent), parts[2].GetProperty("type").GetString());
+            Assert.Equal("{}", parts[2].GetProperty("content").GetRawText());
+            Assert.Equal(nameof(TestTelemetryContent), parts[3].GetProperty("type").GetString());
+            Assert.Equal("CUSTOM-CONTENT", parts[3].GetProperty("content").GetProperty(useCustomConverter ? "custom_text" : "display_text").GetString());
+        }
+    }
+
 #pragma warning disable IDE0060 // Remove unused parameter
     private static async IAsyncEnumerable<RealtimeClientMessage> GetClientMessagesAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
 #pragma warning restore IDE0060

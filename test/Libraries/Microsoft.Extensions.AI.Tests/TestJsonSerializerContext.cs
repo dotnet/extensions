@@ -27,4 +27,5 @@ namespace Microsoft.Extensions.AI;
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(ChatOptions))]
 [JsonSerializable(typeof(EmbeddingGenerationOptions))]
+[JsonSerializable(typeof(TestTelemetryContent))]
 internal sealed partial class TestJsonSerializerContext : JsonSerializerContext;

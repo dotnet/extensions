@@ -8,7 +8,6 @@ using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -527,11 +526,11 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
             switch (content)
             {
                 // Standard text content
-                case TextContent tc when !string.IsNullOrEmpty(tc.Text):
+                case TextContent tc:
                     message.Parts.Add(new OtelGenericPart { Content = tc.Text });
                     break;
 
-                case TextReasoningContent trc when !string.IsNullOrEmpty(trc.Text):
+                case TextReasoningContent trc:
                     message.Parts.Add(new OtelGenericPart { Type = "reasoning", Content = trc.Text });
                     break;
 
@@ -618,30 +617,7 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
                     break;
 
                 default:
-                    // For unknown content types, try to serialize them
-                    JsonElement element = default;
-                    try
-                    {
-                        JsonTypeInfo? unknownContentTypeInfo = null;
-                        if (_jsonSerializerOptions?.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? ctsi) ?? false)
-                        {
-                            unknownContentTypeInfo = ctsi;
-                        }
-                        else if (AIJsonUtilities.DefaultOptions.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? dtsi))
-                        {
-                            unknownContentTypeInfo = dtsi;
-                        }
-
-                        if (unknownContentTypeInfo is not null)
-                        {
-                            element = JsonSerializer.SerializeToElement(content, unknownContentTypeInfo);
-                        }
-                    }
-                    catch
-                    {
-                        // Ignore serialization failures
-                    }
-
+                    JsonElement element = OtelMessageSerializer.SerializeUnknownContent(content, _jsonSerializerOptions);
                     if (element.ValueKind != JsonValueKind.Undefined)
                     {
                         message.Parts.Add(new OtelGenericPart
