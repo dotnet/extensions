@@ -35,6 +35,20 @@ namespace Microsoft.Extensions.AI.Evaluation.Quality;
 /// <para>
 /// <b>GPT-4o</b>
 /// </para>
+/// <para>
+/// <b>Using a reasoning model as the judge:</b> this evaluator sends fixed <see cref="ChatOptions"/> to the judge chat
+/// client: <see cref="ChatOptions.Temperature"/> is 0, <see cref="ChatOptions.MaxOutputTokens"/> is 800, <see
+/// cref="ChatOptions.TopP"/> is 1, <see cref="ChatOptions.PresencePenalty"/> and <see cref="ChatOptions.FrequencyPenalty"/>
+/// are 0, and <see cref="ChatOptions.ResponseFormat"/> is <see cref="ChatResponseFormat.Text"/>. Reasoning models (for
+/// example, the GPT-5 family and the o-series) do not support the sampling parameters (<see
+/// cref="ChatOptions.Temperature"/>, <see cref="ChatOptions.TopP"/>, <see cref="ChatOptions.PresencePenalty"/>, and <see
+/// cref="ChatOptions.FrequencyPenalty"/>), so requests to such a model are rejected unless those parameters are cleared. To
+/// use a reasoning model as the judge, wrap it with <c>ConfigureOptions</c> on the <c>ChatClientBuilder</c> to set
+/// the unsupported parameters to <see langword="null"/> (and <see cref="ChatOptions.MaxOutputTokens"/> to <see
+/// langword="null"/>, since reasoning tokens count against the output limit). Note that without <see
+/// cref="ChatOptions.Temperature"/> set to 0, scores are less deterministic, and the evaluation prompts were tuned for
+/// GPT-4o.
+/// </para>
 /// </remarks>
 public sealed class GroundednessEvaluator : IEvaluator
 {

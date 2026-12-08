@@ -132,7 +132,7 @@ public class OpenTelemetryChatClientTests
             ResponseFormat = ChatResponseFormat.Json,
             Temperature = 6.0f,
             Seed = 42,
-            StopSequences = ["hello", "world"],
+            StopSequences = ["hello", "world", "say \"bye\""],
             AdditionalProperties = new()
             {
                 ["service_tier"] = "value1",
@@ -181,13 +181,13 @@ public class OpenTelemetryChatClientTests
         Assert.Equal(6.0f, activity.GetTagItem("gen_ai.request.temperature"));
         Assert.Equal(7, activity.GetTagItem("gen_ai.request.top_k"));
         Assert.Equal(123, activity.GetTagItem("gen_ai.request.max_tokens"));
-        Assert.Equal("""["hello", "world"]""", activity.GetTagItem("gen_ai.request.stop_sequences"));
+        Assert.Equal(new[] { "hello", "world", "say \"bye\"" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.request.stop_sequences")));
         Assert.Equal(enableSensitiveData ? "value1" : null, activity.GetTagItem("service_tier"));
         Assert.Equal(enableSensitiveData ? "value2" : null, activity.GetTagItem("SomethingElse"));
         Assert.Equal(42L, activity.GetTagItem("gen_ai.request.seed"));
 
         Assert.Equal("id123", activity.GetTagItem("gen_ai.response.id"));
-        Assert.Equal("""["stop"]""", activity.GetTagItem("gen_ai.response.finish_reasons"));
+        Assert.Equal(new[] { "stop" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.response.finish_reasons")));
         Assert.Equal(10, activity.GetTagItem("gen_ai.usage.input_tokens"));
         Assert.Equal(20, activity.GetTagItem("gen_ai.usage.output_tokens"));
         Assert.Equal(5, activity.GetTagItem("gen_ai.usage.cache_read.input_tokens"));

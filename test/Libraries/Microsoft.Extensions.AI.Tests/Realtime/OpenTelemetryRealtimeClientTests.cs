@@ -131,7 +131,7 @@ public class OpenTelemetryRealtimeClientTests
 
         // Response attributes
         Assert.Equal("resp_12345", activity.GetTagItem("gen_ai.response.id"));
-        Assert.Equal("""["completed"]""", activity.GetTagItem("gen_ai.response.finish_reasons"));
+        Assert.Equal(new[] { "completed" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.response.finish_reasons")));
         Assert.Equal(15, activity.GetTagItem("gen_ai.usage.input_tokens"));
         Assert.Equal(25, activity.GetTagItem("gen_ai.usage.output_tokens"));
         Assert.Equal(3, activity.GetTagItem("gen_ai.usage.cache_read.input_tokens"));
