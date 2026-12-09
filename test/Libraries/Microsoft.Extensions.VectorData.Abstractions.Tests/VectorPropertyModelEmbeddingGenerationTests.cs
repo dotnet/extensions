@@ -39,6 +39,30 @@ public class VectorPropertyModelEmbeddingGenerationTests
     }
 
     [Fact]
+    public async Task GenerateEmbeddingAsync_with_DataContent_passes_Dimensions_to_generator()
+    {
+        var generator = new RecordingEmbeddingGenerator<DataContent>();
+        var property = CreateProperty(new VectorPropertyModel("Embedding", typeof(DataContent)), generator, dimensions: 256);
+
+        await property.GenerateEmbeddingAsync(new DataContent(new byte[] { 1, 2, 3 }, "image/png"), CancellationToken.None);
+
+        Assert.Equal(256, Assert.Single(generator.ReceivedOptions)?.Dimensions);
+    }
+
+    [Fact]
+    public async Task GenerateEmbeddingsAsync_with_DataContent_passes_Dimensions_to_generator()
+    {
+        var generator = new RecordingEmbeddingGenerator<DataContent>();
+        var property = CreateProperty(new VectorPropertyModel("Embedding", typeof(DataContent)), generator, dimensions: 256);
+
+        await property.GenerateEmbeddingsAsync(
+            [new DataContent(new byte[] { 1 }, "image/png"), new DataContent(new byte[] { 2 }, "image/png")],
+            CancellationToken.None);
+
+        Assert.Equal(256, Assert.Single(generator.ReceivedOptions)?.Dimensions);
+    }
+
+    [Fact]
     public async Task GenerateEmbeddingAsync_with_custom_input_type_passes_Dimensions_to_generator()
     {
         var generator = new RecordingEmbeddingGenerator<int>();
