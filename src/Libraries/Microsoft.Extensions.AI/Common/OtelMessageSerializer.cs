@@ -140,7 +140,7 @@ internal static class OtelMessageSerializer
             case UriContent uc:
                 return new OtelUriPart
                 {
-                    Uri = uc.Uri.AbsoluteUri,
+                    Uri = uc.Uri.IsAbsoluteUri ? uc.Uri.AbsoluteUri : uc.Uri.OriginalString,
                     MimeType = uc.MediaType,
                     Modality = DeriveModalityFromMediaType(uc.MediaType),
                 };

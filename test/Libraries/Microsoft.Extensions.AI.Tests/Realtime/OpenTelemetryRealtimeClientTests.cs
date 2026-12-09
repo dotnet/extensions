@@ -543,7 +543,15 @@ public class OpenTelemetryRealtimeClientTests
             new ImageGenerationToolCallContent("img-123"),
             new ImageGenerationToolResultContent("img-123") { Outputs = [new UriContent(new Uri("https://example.com/image.png"), "image/png")] },
             new McpServerToolCallContent("mcp-call-1", "myTool", "myServer") { Arguments = new Dictionary<string, object?> { ["param1"] = "value1" } },
-            new McpServerToolResultContent("mcp-call-1") { Outputs = [new TextContent("Tool result"), new TextReasoningContent("") { ProtectedData = "PROTECTED-REASONING" }] },
+            new McpServerToolResultContent("mcp-call-1")
+            {
+                Outputs = new List<AIContent>
+                {
+                    new TextContent("Tool result"),
+                    new TextReasoningContent("") { ProtectedData = "PROTECTED-REASONING" },
+                    new UriContent(new Uri("results/tool.html", UriKind.Relative), "text/html"),
+                },
+            },
             new WebSearchToolCallContent("search-call-1") { Queries = ["weather in Seattle"] },
             new WebSearchToolResultContent("search-call-1") { Outputs = [new UriContent(new Uri("https://example.com/result"), "text/html")] },
         ];
@@ -662,6 +670,12 @@ public class OpenTelemetryRealtimeClientTests
                         {
                           "type": "reasoning",
                           "content": ""
+                        },
+                        {
+                          "type": "uri",
+                          "uri": "results/tool.html",
+                          "mime_type": "text/html",
+                          "modality": "text"
                         }
                       ]
                     }
@@ -861,6 +875,11 @@ public class OpenTelemetryRealtimeClientTests
             new TestTelemetryContent { DisplayText = "CUSTOM-CONTENT", ProviderData = "PROVIDER-ONLY-DATA" },
         ];
 
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            contents.Add(new FallbackTelemetryContent());
+        }
+
         await using var innerSession = new TestRealtimeClientSession
         {
             Options = new RealtimeSessionOptions { Model = "test-model" },
@@ -912,7 +931,7 @@ public class OpenTelemetryRealtimeClientTests
             Assert.DoesNotContain("PROVIDER-ONLY-DATA", telemetry);
             using var json = JsonDocument.Parse(telemetry);
             var parts = json.RootElement[0].GetProperty("parts");
-            Assert.Equal(4, parts.GetArrayLength());
+            Assert.Equal(contents.Count, parts.GetArrayLength());
             Assert.Equal("text", parts[0].GetProperty("type").GetString());
             Assert.Equal(text ?? string.Empty, parts[0].GetProperty("content").GetString());
             Assert.Equal("reasoning", parts[1].GetProperty("type").GetString());
@@ -921,7 +940,20 @@ public class OpenTelemetryRealtimeClientTests
             Assert.Equal("{}", parts[2].GetProperty("content").GetRawText());
             Assert.Equal(typeof(TestTelemetryContent).FullName, parts[3].GetProperty("type").GetString());
             Assert.Equal("CUSTOM-CONTENT", parts[3].GetProperty("content").GetProperty(useCustomConverter ? "custom_text" : "display_text").GetString());
+
+            if (JsonSerializer.IsReflectionEnabledByDefault)
+            {
+                var fallbackContent = parts[4].GetProperty("content");
+                Assert.Equal("safe-text", fallbackContent.GetProperty("displayName").GetString());
+                Assert.Equal("Monday", fallbackContent.GetProperty("status").GetString());
+            }
         }
+    }
+
+    private sealed class FallbackTelemetryContent : AIContent
+    {
+        public string DisplayName { get; } = "safe-text";
+        public DayOfWeek Status { get; } = DayOfWeek.Monday;
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter
