@@ -97,6 +97,29 @@ Describe 'Release dependency resolution' {
             $rows[1].CandidateSource | Should -Be ([IO.Path]::GetFullPath($candidates))
         }
 
+        It 'restores published candidates from the feed' {
+            $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.A' -Version '1.0.0'
+            New-Manifest -Path (Join-Path $root 'm.tsv') -Packages @($a)
+            Copy-Item -LiteralPath $a.FullName -Destination $feed
+
+            $row = Invoke-DependencyResolutionCheck -Manifest (Join-Path $root 'm.tsv') -Packages $candidates `
+                -CheckMode Published -Sources @($feed) -Root (Join-Path $root 'work')
+            $row.Result | Should -Be 'resolved'
+            $row.CandidateSource | Should -Be ([IO.Path]::GetFullPath($feed))
+        }
+
+        It 'does not restore published candidates from staged artifacts' {
+            $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.A' -Version '1.0.0'
+            New-Manifest -Path (Join-Path $root 'm.tsv') -Packages @($a)
+
+            $row = Invoke-DependencyResolutionCheck -Manifest (Join-Path $root 'm.tsv') -Packages $candidates `
+                -CheckMode Published -Sources @($feed) -Root (Join-Path $root 'work')
+            $row.Result | Should -Be 'unresolved'
+            $row.Detail | Should -Match 'NU1101'
+            $row.CandidateSource | Should -BeNullOrEmpty
+        }
+
+
         It 'fails when an upstream minimum version is not yet available (NU1603)' {
             $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.A' -Version '1.0.0' -Dependencies @(
                 [pscustomobject]@{ Id = 'Upstream.Lib'; Range = '2.0.0' })
