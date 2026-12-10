@@ -18,14 +18,22 @@ Stage 3 has two variants:
 - **Servicing release**: after the servicing-prep PR merges into `release/<major>.<minor>`, wait for mirror and run `extensions-ci-official` from that public release branch.
   Follow [references/stage-3-build-servicing.md](references/stage-3-build-servicing.md).
 
+Once the matching official build is in progress, start the **write-release-notes** draft in parallel (saved to the session `files/` folder) so the notes are reviewed and approved well before tagging.
+
 ## Stage 4 - Publish and Promote
 
-First freeze the artifact manifest and validate dependencies plus **original Portable PDB identity and usable Source Link metadata** (Stage 4a). Then obtain publication approval for that immutable candidate (Stage 4b). The user uploads packages; the agent never handles API keys. Verify/promote the official build's public channel assignment so symbols reach msdl.
+First freeze the artifact manifest and dependency closure and check **original Portable PDB identity and usable Source Link metadata** (Stage 4a). Use the verified **`extensions-nuget-release`** pipeline with the official build ID and an explicit package list (Stage 4b): a `validateOnly` dry run first, then the real run, which requires the publishing service's release approval from the Engineering Security and Release Platform (ESRP). The agent never runs `dotnet nuget push` or handles API keys. Use nuget.org web pages only for exact-version listings. Verify/promote the official build's public channel assignment so symbols reach msdl. After publication and channel assignment are confirmed, the human marks the BAR build released (`darc update-build --id <bar-id> --released`); this step is required, and the agent verifies `"released": true`.
 
-For servicing releases, use the merged servicing-prep PR description as the source of truth for package scope (what to publish and what to exclude) unless the user explicitly changes it.
+For servicing releases, use the merged servicing-prep PR description for the selected roots and provisional exclusions. The approved artifact-derived manifest governs the final package list and dependency closure.
 
 Read and follow [references/stage-4-publish-and-promote.md](references/stage-4-publish-and-promote.md).
 
+Before requesting approval for the real run, complete the mandatory
+[upstream publication gate](../references/package-scope-and-dependency-validation.md#upstream-publication-gate):
+required upstream .NET SDK package versions must be listed on the nuget.org website. A successful
+dry run or internal-feed restore does not satisfy this prerequisite. Then require a passing
+prepublication dependency restore for the same manifest; recheck both gates before queueing the real run.
+
 ## Next
 
-Once the packages are published and channel assignment is confirmed, run **validate-release** to verify symbols on msdl and complete post-release checks.
+Once the packages are published, channel assignment is confirmed and the BAR build is verified as released, run **validate-release** to verify symbols on msdl and complete post-release checks.

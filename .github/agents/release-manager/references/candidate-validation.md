@@ -44,7 +44,7 @@ Require DLL CodeView GUID/stamp and PDB checksum matching, nonempty usable Sourc
 
 This check does not require public commit reachability and does not claim URL/checksum success. Empty Source Link payloads must be caught before irreversible publication, not treated as symbol propagation. A record can exist with zero payload bytes. Native PDBs unsupported by the reader/tool are `unsupported-pdb`, not missing symbols. Matching msdl/original bytes with empty metadata point to the artifact, not a promotion failure; they do not identify which build/sign/pack step caused it.
 
-Stop for repair/new candidate on metadata/dependency failure. Only an explicit **validation exception** for identified checks and immutable candidate may authorize proceeding despite failure; record the risk and retain failure status. Do not silently waive, claim full validation, or require a public URL check that is circular with later source reconciliation.
+Stop for repair/new candidate on metadata failure unless there is an explicit **validation exception** for the identified metadata checks and immutable candidate. Record the risk and retain failure status. This exception does not bypass the Stage 4b upstream listing and dependency restore gates. Do not silently waive, claim full validation, or require a public URL check that is circular with later source reconciliation.
 
 ## BAR schema checks
 

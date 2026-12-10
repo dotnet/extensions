@@ -16,7 +16,7 @@ Unlike the monthly release flow, there is no `stage-release-*` -> `internal/rele
 
 1. Confirm the merged commit on `release/<major>.<minor>`.
 2. Wait for that commit to mirror into AzDO's `dotnet-extensions` repository.
-3. Verify the mirror's exact SHA; obtain queue approval with explicit `runTests` policy and exclusions, then trigger `extensions-ci-official` from that pinned release ref.
+3. Verify the mirror's exact SHA and confirm the explicit `runTests` policy and exclusions. Reuse an automatically triggered `extensions-ci-official` run only when its release ref, source SHA and effective test policy match; otherwise obtain queue approval before triggering one from the pinned ref. PR validation on a synthetic merge SHA does not qualify.
 4. Wait for a successful official run producing release `PackageArtifacts`.
 5. Record and share with the user:
    - AzDO build run URL
@@ -33,6 +33,8 @@ Unlike the monthly release flow, there is no `stage-release-*` -> `internal/rele
 - Do not push/merge anything from this stage unless the user explicitly asks.
 
 ## After the stage
+
+Once the matching official build is in progress, start **write-release-notes** against its pinned source SHA and save the draft to the session `files/` folder; iterate on it while the build and Stage 4 proceed.
 
 Proceed to **Stage 4 - Publish and Promote** using:
 
