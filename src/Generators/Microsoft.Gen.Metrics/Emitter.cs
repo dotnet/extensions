@@ -150,14 +150,17 @@ internal sealed class Emitter : EmitterBase
         const string CounterObjectName = "counter";
         const string HistogramObjectName = "histogram";
         const string GaugeObjectName = "gauge";
+        const string UpDownCounterObjectName = "upDownCounter";
 
         const string CounterRecordStatement = "Add";
         const string HistogramRecordStatement = "Record";
         const string GaugeRecordStatement = "Record";
+        const string UpDownCounterRecordStatement = "Add";
 
         const string CounterOfTTypeDefinitionTemplate = "global::System.Diagnostics.Metrics.Counter<{0}>";
         const string HistogramOfTTypeDefinitionTemplate = "global::System.Diagnostics.Metrics.Histogram<{0}>";
         const string GaugeOfTTypeDefinitionTemplate = "global::System.Diagnostics.Metrics.Gauge<{0}>";
+        const string UpDownCounterOfTTypeDefinitionTemplate = "global::System.Diagnostics.Metrics.UpDownCounter<{0}>";
 
         string objectName;
         string typeDefinition;
@@ -183,6 +186,12 @@ internal sealed class Emitter : EmitterBase
                 recordStatement = GaugeRecordStatement;
                 typeDefinition = string.Format(CultureInfo.InvariantCulture, GaugeOfTTypeDefinitionTemplate, metricValueType);
                 objectName = GaugeObjectName;
+                break;
+            case InstrumentKind.UpDownCounter:
+            case InstrumentKind.UpDownCounterT:
+                recordStatement = UpDownCounterRecordStatement;
+                typeDefinition = string.Format(CultureInfo.InvariantCulture, UpDownCounterOfTTypeDefinitionTemplate, metricValueType);
+                objectName = UpDownCounterObjectName;
                 break;
             default:
                 throw new NotSupportedException($"Instrument type '{metricMethod.InstrumentKind}' is not supported to generate metric");

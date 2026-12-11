@@ -12,4 +12,6 @@ internal enum InstrumentKind
     CounterT = 4,
     HistogramT = 5,
     GaugeT = 6,
+    UpDownCounter = 7,
+    UpDownCounterT = 8,
 }
