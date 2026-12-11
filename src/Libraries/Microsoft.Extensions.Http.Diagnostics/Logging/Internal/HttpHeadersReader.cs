@@ -13,28 +13,51 @@ using Microsoft.Extensions.Telemetry.Internal;
 
 namespace Microsoft.Extensions.Http.Logging.Internal;
 
-internal sealed class HttpHeadersReader : IHttpHeadersReader
+internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
 {
-    private readonly FrozenDictionary<string, DataClassification> _requestHeadersToLog;
-    private readonly FrozenDictionary<string, DataClassification> _responseHeadersToLog;
     private readonly IHttpHeadersRedactor _redactor;
-    private readonly bool _logContentHeaders;
-#if NET6_0_OR_GREATER
-    private readonly int _headersCountThreshold;
-#endif
+    private readonly ReloadableState<State> _state;
 
     public HttpHeadersReader(IOptionsMonitor<LoggingOptions> optionsMonitor, IHttpHeadersRedactor redactor, [ServiceKey] string? serviceKey = null)
     {
-        var options = optionsMonitor.GetKeyedOrCurrent(serviceKey);
-
         _redactor = redactor;
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
+    }
 
-        _requestHeadersToLog = options.RequestHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        _responseHeadersToLog = options.ResponseHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        _logContentHeaders = options.LogContentHeaders;
+    public void Dispose() => _state.Dispose();
 
-#if NET6_0_OR_GREATER
-        _headersCountThreshold = _requestHeadersToLog.Count;
+    private static State CreateState(LoggingOptions options) => new(
+        options.RequestHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
+        options.ResponseHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
+        options.LogContentHeaders);
+
+    /// <summary>
+    /// The options-derived values, rebuilt whenever <see cref="LoggingOptions"/> change.
+    /// Kept in a single immutable snapshot so a request always observes a consistent set of settings.
+    /// </summary>
+    private sealed class State
+    {
+        public State(
+            FrozenDictionary<string, DataClassification> requestHeadersToLog,
+            FrozenDictionary<string, DataClassification> responseHeadersToLog,
+            bool logContentHeaders)
+        {
+            RequestHeadersToLog = requestHeadersToLog;
+            ResponseHeadersToLog = responseHeadersToLog;
+            LogContentHeaders = logContentHeaders;
+#if NET
+            HeadersCountThreshold = RequestHeadersToLog.Count;
+#endif
+        }
+
+        public FrozenDictionary<string, DataClassification> RequestHeadersToLog { get; }
+
+        public FrozenDictionary<string, DataClassification> ResponseHeadersToLog { get; }
+
+        public bool LogContentHeaders { get; }
+
+#if NET
+        public int HeadersCountThreshold { get; }
 #endif
     }
 
@@ -45,10 +68,11 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader
             return;
         }
 
-        ReadHeaders(request.Headers, _requestHeadersToLog, destination);
-        if (_logContentHeaders && request.Content is not null)
+        var state = _state.Current;
+        ReadHeaders(request.Headers, state.RequestHeadersToLog, destination, state);
+        if (state.LogContentHeaders && request.Content is not null)
         {
-            ReadHeaders(request.Content.Headers, _requestHeadersToLog, destination);
+            ReadHeaders(request.Content.Headers, state.RequestHeadersToLog, destination, state);
         }
     }
 
@@ -59,30 +83,31 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader
             return;
         }
 
-        ReadHeaders(response.Headers, _responseHeadersToLog, destination);
-        if (_logContentHeaders
-#if !NET6_0_OR_GREATER
+        var state = _state.Current;
+        ReadHeaders(response.Headers, state.ResponseHeadersToLog, destination, state);
+        if (state.LogContentHeaders
+#if !NET
             && response.Content is not null
 #endif
             )
         {
-            ReadHeaders(response.Content.Headers, _responseHeadersToLog, destination);
+            ReadHeaders(response.Content.Headers, state.ResponseHeadersToLog, destination, state);
         }
     }
 
     public string RedactValue(string value, DataClassification classification)
         => _redactor.Redact(value, classification);
 
-    private void ReadHeaders(HttpHeaders headers, FrozenDictionary<string, DataClassification> headersToLog, List<KeyValuePair<string, string>> destination)
+    private void ReadHeaders(HttpHeaders headers, FrozenDictionary<string, DataClassification> headersToLog, List<KeyValuePair<string, string>> destination, State state)
     {
-#if NET6_0_OR_GREATER
+#if NET
         var headersCount = headers.NonValidated.Count;
         if (headersCount == 0)
         {
             return;
         }
 
-        if (headersCount < _headersCountThreshold)
+        if (headersCount < state.HeadersCountThreshold)
         {
             // We have less headers than registered for logging, iterating over the smaller collection
             foreach (var header in headers)
