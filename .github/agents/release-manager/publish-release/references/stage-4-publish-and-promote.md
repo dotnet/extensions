@@ -1,20 +1,20 @@
 # Stage 4 - Publish and Promote
 
-After Stage 3 produces the official release build (`PackageArtifacts`), publish the packages to nuget.org and ensure that build is assigned to the public channel so symbols publish to the Microsoft symbol server (msdl).
+After Stage 3 produces the official release build (`PackageArtifacts`), publish the packages to nuget.org, ensure that build is assigned to the public channel so symbols publish to the Microsoft symbol server (msdl), and mark the build as released in the Build Asset Registry (BAR).
 
 This stage is shared by both tracks:
 
-- **Monthly release**: Stage 3 official release build comes from `internal/release/<major>.<minor>`.
+- **Monthly release**: Stage 3 official release build comes from the approved monthly release branch.
 - **Servicing release**: Stage 3 official release build comes from public `release/<major>.<minor>`.
 
-This stage is operational and produces no commit. Both actions are **irreversible**: publishing is human-gated (the agent prepares and reviews the package set but never runs `dotnet nuget push` itself and never handles API keys), and the channel promotion runs only after the user confirms. Verifying that the published symbols actually landed on msdl is the next playbook -- **validate-release**.
+This stage is operational and produces no commit. Publishing and channel promotion are **irreversible**: publishing is human-gated (the agent prepares and reviews the package set and the NuGet publishing pipeline parameters, never runs `dotnet nuget push` and never handles API keys), and the channel promotion runs only after the user confirms. Marking the BAR build released is a required human-run step that happens only after publication and channel assignment are confirmed. Verifying that the published symbols actually landed on msdl is the next playbook -- **validate-release**.
 
 ## Prerequisites
 
 - Apply [candidate/artifact/metadata and BAR schema gates](../../references/candidate-validation.md). Stage 4a is required before irreversible publication; full URL validation waits for public source.
 
 - Stage 3 is complete: the official release build succeeded and produced the `PackageArtifacts`.
-- For the channel promotion: the `darc` CLI, authenticated to the Build Asset Registry (BAR).
+- For the channel promotion and the BAR released flag: the `darc` CLI, authenticated to the Build Asset Registry (BAR).
 
 For servicing releases, also require the merged servicing-prep PR description for selected roots and
 the approved artifact-derived closure from Stage 3.
@@ -25,141 +25,78 @@ Before running artifact/publish operations, confirm whether this session can acc
 required auth context. If access is limited in-session, switch to a terminal handoff flow: provide
 exact commands for the user to run outside the session, then continue based on their output.
 
-## Sub-stage 1 - Prepare and publish packages
+## Sub-stage 1 - Prepare and publish packages (NuGet publishing pipeline)
 
-Publishing is irreversible (a published version cannot be overwritten or truly deleted) and requires nuget.org API keys, so the agent only prepares the set; the user runs the push.
+Packages are published by queuing the **`extensions-nuget-release`** pipeline. It reads the named packages from the selected official build, validates them (release branch, build result, exact name match, NuGet author signature) and publishes them to nuget.org through the Engineering Security and Release Platform (ESRP). `extensions-nuget-test` is the sandbox counterpart; it is **never** used for a release. Resolve and verify the release definition ID by name in the authorized AzDO project before requesting a queue approval; do not assume an ID or use the sandbox as a fallback.
 
-1. Inspect artifact `resource.type`, then download/extract matching official `PackageArtifacts` with the appropriate PipelineArtifact or authenticated Container ZIP mechanism.
-   - If in-session artifact download/auth fails, hand off this step to the user's terminal and ask
-     them to return the local extracted package folder path.
-2. Build and obtain approval for the artifact-derived manifest by following
-   [package scope and dependency validation](../../references/package-scope-and-dependency-validation.md).
-   Treat any required `Microsoft.Internal.*` package as a blocking packaging error.
-3. Validate dependencies and all selected library TFMs' **original** Portable PDB identity/checksum, usable nonempty Source Link mappings and coverage as required by the candidate gate. Record results and source artifact; publication approval is tied to source/build/BAR/manifest hashes.
-4. Two nuget.org accounts are involved: almost all packages publish from the **dotnetframework** account; **`Microsoft.Agents.AI.ProjectTemplates`** publishes from the **MicrosoftAgentFramework** account, so it must be pushed separately with that account's key.
-5. Order the staged package paths dependency-first where possible. The **user** runs `dotnet nuget push` with the appropriate API key(s) in their terminal (outside
-   the agent session). Never run the push, and never handle the API keys.
-6. Verify exact nuget.org ID/version listings and record the **final published manifest** for validate-release and notes; attempt consumer restore separately. A listing is not a restore.
+Ground rules:
 
-### API key package scope
+- **No API keys, no `dotnet nuget push`, no direct nuget.org access.** The agent never pushes packages or handles keys, and cannot call the nuget.org API or download/upload packages there. Publication happens only through the pipeline.
+- **One path per version.** A version published by the pipeline must never also be pushed with an API key (before, during or after a run).
+- **Upstream packages first.** Complete the hard
+  [upstream website-listing gate](../../references/package-scope-and-dependency-validation.md#upstream-publication-gate)
+  before requesting approval for a real run, and recheck before queueing it. Required .NET SDK
+  dependencies must already be published; internal feeds and a successful dry run are not evidence
+  of public availability. Representative monitoring is only an early signal; verify all required
+  upstream package/version listings before passing the gate. This prerequisite cannot be waived.
+- **Dependencies resolve before publishing.** After the upstream gate passes, the prepublication
+  `Test-DependencyResolution.ps1` run must exit `0` for the unchanged manifest before requesting
+  real-run approval.
+- **Allowed sources.** The official build must come from the approved release branch. Builds from `main` or any other branch are rejected.
+- **The human gate is the publishing service's release approval.** The pipeline has no manual approval step of its own; queuing it with `validateOnly=false` starts a real publication that waits for the release approval. Never queue a real run without the user's explicit publication approval.
+- **Never requeue published files.** ESRP rejects versions that already exist, so a partially successful run cannot be rerun with the same list (see Recovery below).
 
-Before the terminal handoff, recommend the `Microsoft.*` glob pattern for the nuget.org API key's package scope. Individually selecting package IDs is slow, cumbersome, and error-prone, so do not recommend it. Check that `Microsoft.*` covers every approved ID in the manifest; if any approved ID falls outside it, tell the user the additional glob needed. NuGet's [scoped API key guidance](https://learn.microsoft.com/en-us/nuget/nuget-org/scoped-api-keys) describes glob patterns and permissions.
+Steps:
 
-Limit the key's other privileges: select the push-new-versions scope when all package IDs already exist, avoid unlist permission, and set a short expiration. A matching glob does not establish account or API-key publishing permission and is not an upload list: push only the individually approved paths.
+1. Inspect artifact `resource.type`, then download/extract matching official `PackageArtifacts` with the appropriate PipelineArtifact or authenticated Container ZIP mechanism (local inspection only; the pipeline reads the artifacts from the build itself).
+   - If in-session artifact download/auth fails, hand off this step to the user's terminal and ask them to return the local extracted package folder path.
+2. Build and obtain approval for the artifact-derived manifest by following [package scope and dependency validation](../../references/package-scope-and-dependency-validation.md). Treat any required non-public dependency as a blocking packaging error. Exclude non-shipping transport packages and:
+   - `Microsoft.Agents.AI.ProjectTemplates` is published separately, outside this release process. Exclude it from this pipeline's manifest and package list.
+   - Any `*.symbols.nupkg` (the pipeline rejects symbols packages; symbols reach msdl through the channel promotion in Sub-stage 2).
+3. Inventory the dependency closure and validate all selected library TFMs' **original** Portable PDB identity/checksum, usable nonempty Source Link mappings and coverage as required by the candidate gate. Record results and source artifact; publication approval is tied to source/build/BAR/manifest hashes. The dependency restore for real publication is a separate gate in step 6.
+4. Compose the pipeline parameters from the approved manifest:
+   - `extensionsBuildId`: the official build ID (`extensions-ci-official`) the manifest came from.
+   - `packages`: a semicolon-separated list of exact file names `<id>.<version>.nupkg` (no paths, wildcards, or duplicates), one per approved package. Every name must match exactly one package in the official build.
+   - `validateOnly`: `true` for the dry run, `false` for the real run.
+   Present the full parameter set and its package count against the manifest.
+5. **Dry run.** After explicit approval, hand off (or, if the user directs, queue) a `validateOnly=true` run of `extensions-nuget-release`:
 
-### Secure API key entry (user-run helper)
+   ```powershell
+   az pipelines run --id <verified-release-definition-id> `
+     --parameters extensionsBuildId=<build-id> validateOnly=true "packages=<file1>;<file2>;..."
+   ```
 
-The API key must never be pasted into the agent conversation (it would be captured in session history) and the agent must never run the push or hold the key in a process it controls. Instead, the **user** runs a self-contained helper in their own terminal that captures the key through an editor, pushes the staged packages, then shreds the key file. The key is never echoed and never leaves the user's machine.
+   Quote the `packages=...` argument (`;` separates statements in PowerShell and bash). Poll with `az pipelines runs show --id <run-id>` using bounded waits. The run must end `succeeded`, and the log of its validation step must list **exactly** the manifest's packages with none left out; anything else blocks the real run.
+6. **Real run.** First require passed upstream website-listing evidence for the unchanged candidate,
+   then a passing (exit `0`) prepublication run of
+   [`Test-DependencyResolution.ps1`](../../references/package-scope-and-dependency-validation.md#dependency-resolution)
+   against the same manifest and extracted packages, run **after** the listing gate passes.
+   If the mirror still lacks listed upstream versions, keep the gate open and recheck within a bounded window.
+   Then obtain a separate explicit publication approval for the **same** build ID and package list.
+   Recheck that evidence before queueing the same command with `validateOnly=false`. The run requests the ESRP release approval (the user coordinates it); the ESRP release waits up to about 6 hours for its scan and approval, and the run ends when the ESRP release does. Monitor with bounded waits. A `succeeded` run means the ESRP release completed, not that packages are listed: the pipeline has no post-publish verification.
+7. **Monitor public listings after the real run succeeds.** Start with the entire approved manifest. Use the nuget.org website only (browser or headless HTTP `GET` of `https://www.nuget.org/packages/<id>/<version>`). Confirm the exact ID/version and expected owner, with no fallback or not-indexed notice. Track indexed, not yet indexed, missing/fallback, and unknown (such as transport errors) separately. Pace requests and back off on HTTP 429; rate limits are not missing packages.
+   - Check promptly after success, then recheck pending pairs roughly every 10 minutes within an initial one-hour window measured from pipeline completion. For 11.1.0, the first sweep found 50 of 54 indexed, three not yet indexed, and one 404; all 54 were confirmed indexed at the recheck about 50 minutes after pipeline success. Use this as a planning observation, not an SLA.
+   - Keep this gate open until every approved pair is confirmed indexed. If the window expires, record the pending pairs, reassess, and agree on another bounded window or hand off the pending checks. Only record the **final published manifest** for validate-release and notes after the full set passes. Website indexing does not establish mirror availability or consumer restore; verify those separately in Stage 5.
 
-After the candidate-specific publication approval, do not add a typed phrase or other confirmation prompt to the helper. Saving a nonempty key file and closing it is the user's confirmation to start uploading; leaving it empty cancels. Make this immediate effect clear in the terminal handoff. This does not replace the prior publication approval.
+### Recovery
 
-The helper opens a throwaway key file in the user's editor with a **wait** flag (so the command blocks until the file is saved and closed), reads the key after close, pushes each staged package, then overwrites and deletes the key file in a `finally` block (so cleanup runs even on error or Ctrl-C). Editors are launched with the flag that blocks until the file is closed:
-
-Do not hard-code a release engineer's editor preference into repository guidance. Honor an explicit editor choice first, then an available preferred editor stated in the user's personal Copilot instructions or profile. Pass that choice through the helper's `-Editor` option. Otherwise, detect an installed editor from the supported list below. If an explicitly selected editor is unavailable, stop with an actionable error rather than silently switching. Other editors may be supported after verifying their file-close wait behavior; do not assume that launching a process waits for its document to close.
-
-| Editor | Invocation |
-|---|---|
-| Sublime Text | `subl --wait <file>` |
-| VS Code | `code --wait -- <file>` |
-| Notepad | `Start-Process notepad.exe -ArgumentList '"<file>"' -Wait` |
-
-```powershell
-#requires -Version 5.1
-[CmdletBinding()]
-param(
-  # Absolute paths to the staged .nupkg files to publish.
-  [Parameter(Mandatory)][string[]] $Package,
-  # Use an explicit choice or detect an available supported editor.
-  [ValidateSet('auto','subl','code','notepad')][string] $Editor = 'auto',
-  [string] $Source = 'https://api.nuget.org/v3/index.json'
-)
-
-$ErrorActionPreference = 'Stop'
-if ($Editor -eq 'auto') {
-  $detectedEditor = @('subl','code','notepad') | Where-Object {
-    $command = if ($_ -eq 'notepad') { 'notepad.exe' } else { $_ }
-    Get-Command $command -CommandType Application -ErrorAction SilentlyContinue
-  } | Select-Object -First 1
-  if (-not $detectedEditor) { throw "No supported editor found. Install one or make its command available on PATH." }
-  $Editor = $detectedEditor
-}
-$editorCommand = if ($Editor -eq 'notepad') { 'notepad.exe' } else { $Editor }
-$editorPath = (Get-Command $editorCommand -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-$key = $null
-$keyFile = Join-Path ([System.IO.Path]::GetTempPath()) ("nugetkey_{0}.txt" -f ([guid]::NewGuid().ToString('N')))
-Set-Content -LiteralPath $keyFile -Value '' -NoNewline
-
-try {
-  Write-Host "Opening '$Editor'. Paste the nuget.org API key, save and close the file to start uploading. Leave it empty to cancel."
-  switch ($Editor) {
-    'subl' {
-      & $editorPath --wait $keyFile
-      if ($LASTEXITCODE -ne 0) { throw "Editor failed; nothing pushed." }
-    }
-    'code' {
-      & $editorPath --wait -- $keyFile
-      if ($LASTEXITCODE -ne 0) { throw "Editor failed; nothing pushed." }
-    }
-    'notepad' {
-      $process = Start-Process -FilePath $editorPath -ArgumentList ('"{0}"' -f $keyFile) -Wait -PassThru
-      if ($process.ExitCode -ne 0) { throw "Editor failed; nothing pushed." }
-    }
-  }
-
-  $key = Get-Content -LiteralPath $keyFile -Raw
-  if ([string]::IsNullOrWhiteSpace($key)) { throw "No API key was entered; aborting (nothing pushed)." }
-  $key = $key.Trim()
-
-  foreach ($p in $Package) {
-    if (-not (Test-Path -LiteralPath $p)) { throw "Package not found: $p" }
-    Write-Host "Pushing $([System.IO.Path]::GetFileName($p)) ..."
-    dotnet nuget push $p --source $Source --api-key $key
-    if ($LASTEXITCODE -ne 0) { throw "push failed for '$p' (exit $LASTEXITCODE)" }
-  }
-  Write-Host "All packages pushed."
-}
-finally {
-  # Overwrite the key file with random bytes, then delete it. Runs even on error/Ctrl-C.
-  if (Test-Path -LiteralPath $keyFile) {
-    try {
-      $len = [int](Get-Item -LiteralPath $keyFile).Length
-      if ($len -gt 0) {
-        $rng  = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        $rand = New-Object byte[] $len
-        $rng.GetBytes($rand); $rng.Dispose()
-        [System.IO.File]::WriteAllBytes($keyFile, $rand)
-      }
-    } catch { }
-    Remove-Item -LiteralPath $keyFile -Force -ErrorAction SilentlyContinue
-  }
-  if ($key) { $key = $null; Remove-Variable key -ErrorAction SilentlyContinue }
-}
-```
-
-Notes:
-- Pass the staged `.nupkg` paths via `-Package`; select the editor with `-Editor subl|code|notepad`. The default `auto` searches for Sublime Text, VS Code, then Notepad on PATH; this is a fallback order, not a user preference. A personal instruction such as "When asking me to submit or revise a file, prefer Sublime Text when available. Launch the editor in wait mode and consume the file only after I save and close it" lets the agent select `-Editor subl` without imposing that preference on other release engineers.
-- The key is passed to `dotnet nuget push` as `--api-key`, so it is briefly visible in local process listings for the duration of each push -- acceptable on the release engineer's own machine. To avoid even that exposure, upload the `.nupkg` files through the nuget.org web UI instead.
-- `Microsoft.Agents.AI.ProjectTemplates` uses the separate **MicrosoftAgentFramework** account key; when it is in scope, run the helper a second time with only that package so its key is entered separately.
-
-After a successful push, **delete or regenerate the API key on nuget.org** ([nuget.org/account/apikeys](https://www.nuget.org/account/apikeys)) so the key used for this release is not left valid. The helper shreds the temporary key *file* locally, but only deleting/regenerating the key on nuget.org invalidates it server-side. Guide the user to do this as the final step of Sub-stage 1.
+If a real run fails or there is evidence of a per-package publishing failure, do not rerun it unchanged. Partial listings after a successful run are not by themselves evidence of failure; continue the checks in step 7. For confirmed failures, determine which exact versions already published, then, after fresh approval, queue `extensions-nuget-release` again with **only the remaining files** in `packages` -- `validateOnly=true` first, then the real run. A failure that occurs only at the ESRP stage (for example a policy rejection of a package ID) can leave other packages already published.
 
 ### Terminal handoff expectation
 
-If NuGet API/CLI connectivity fails but the browser works, offer the human nuget.org upload/listing flow immediately. Verify every exact ID/version page (the UI can fall back to a different version), including previews and account ownership. Do not infer "missing" from transport errors. Track upload, listing, API reachability, clean consumer restore, dotnet-public mirror and symbols as separate states. Mirror availability may lag by policy even after all exact listings are public; do not repeat uploads or poll indefinitely. Browser/cached metadata is not consumer restore proof. Follow the canonical bounded monitoring window and recheck the version premise on expiry. If the user explicitly waives/defer postpublish restore, record that exception rather than passing the check; it does not authorize unrelated exceptions or suppress failures.
+When handing off pipeline queuing or monitoring, provide copy/paste-ready parameters (or the REST body) and ask the user to report:
 
-When handing off Sub-stage 1 commands, provide a copy/paste-ready command block and ask the user to
-run it in terminal, then report:
+- the dry-run and real-run URLs and results,
+- the ESRP approval outcome,
+- any per-package failures.
 
-- staged package path(s),
-- push output summary,
-- post-publish exact-version dependency-resolution results for every published package,
-- confirmation that the nuget.org API key was deleted/regenerated.
+Track pipeline validation, ESRP approval, publication, exact web listing, quarantine release, `dotnet-public` mirror availability, consumer restore and symbols as separate states. Mirror availability may lag by policy even after all exact listings are public; do not requeue publication or poll indefinitely. Use the Stage 4 listing window above and the canonical bounded monitoring guidance for other waits. If the user explicitly waives/defers postpublish restore, record that exception rather than passing the check.
 
 ## Sub-stage 2 - Ensure the official release build is on the public channel
 
 Determine whether manual promotion is required:
 
-- **Monthly release builds from `internal/release/<major>.<minor>`** are typically auto-assigned only to `.NET <major> Internal`; manual promotion to `.NET <major>` is usually required.
+- **Monthly release builds** may require manual promotion to the public `.NET <major>` channel.
 - **Servicing builds from public `release/<major>.<minor>`** are typically auto-assigned to `.NET <major>` already; verify before attempting promotion.
 
 1. Identify the official release build's **BAR id** and confirm its commit matches the `repository/commit` embedded in a published `.nuspec`.
@@ -171,8 +108,34 @@ Determine whether manual promotion is required:
 
 Use the shared BAR schema normalization (channels may be strings; `get-channels` may be wrapped). A monitor/schema failure after successful promotion calls for a read-only state check, not another promotion. Inspect child vs parent run/artifact idempotence before any retry; no blind `PublishAssets` replay or artifact deletion.
 
+## Sub-stage 3 - Mark the BAR build as released
+
+This step is **required** for every monthly and servicing release. Marking the official release build as released in BAR records which build shipped and positions future releases to start directly from a BAR ID.
+
+Never mark a build released before publication is confirmed. All of these must hold for the same BAR ID:
+
+- the real publishing run succeeded and every approved package/version is confirmed listed on the nuget.org website (Sub-stage 1, step 7);
+- `.NET <major>` channel assignment is confirmed (Sub-stage 2);
+- the BAR ID's commit still matches the `repository/commit` embedded in a published `.nuspec`.
+
+Steps:
+
+1. Present the BAR ID, its commit and the evidence above, and get explicit user approval for this named **BAR released** gate.
+2. Hand off this command to the user's terminal (the human runs it):
+
+   ```powershell
+   darc update-build --id <bar-id> --released
+   ```
+
+   The flag is `--released`. If the wrong build was marked, `darc update-build --id <bar-id> --not-released` reverses it; use it only after explicit user approval.
+3. Verify the result with `darc get-build --id <bar-id> --output-format json` and confirm the build shows `"released": true`. Record the BAR ID, the command's owner and the verification output in the approval/evidence ledger.
+
+If verification fails or the output is ambiguous, perform a read-only recheck before asking the user to rerun the command.
+
 ## After the stage
 
-This stage produces no repository commit. Next, run the **validate-release** playbook: independently
-verify exact-version dependency resolution plus Source Link and symbols on msdl (Stage 5), reconcile
-the branches (Stage 6), and confirm the support-page listing (Stage 7).
+This stage produces no repository commit. Next, run the **validate-release** playbook: verify symbols
+on msdl the same day (Stage 5a), make the shipped source public if needed (monthly Stage 6a), and hand
+off the verified GitHub release draft for the human to publish. Then validate full Source Link (5b),
+merge to `main` for monthly releases (Stage 6b), follow the support-page decision gate (Stage 7), and verify exact-version consumer
+restore through `dotnet-public` the next day (5c) before closeout.

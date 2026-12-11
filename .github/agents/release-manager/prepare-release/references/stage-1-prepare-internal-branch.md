@@ -2,7 +2,7 @@
 
 This stage is for the **monthly release**. Servicing releases should follow [stages-1-2-servicing-branch.md](stages-1-2-servicing-branch.md) instead.
 
-When preparing a public branch for internal release, apply the following changes:
+When preparing the `stage-release-<major>.<minor>` branch (created from the approved Stage 0 baseline SHA) for internal release, apply the following changes:
 
 ## 1. Directory.Build.props
 
