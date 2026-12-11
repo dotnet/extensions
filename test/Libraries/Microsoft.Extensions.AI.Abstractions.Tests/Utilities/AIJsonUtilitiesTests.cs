@@ -14,6 +14,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.AI.JsonSchemaExporter;
 using Xunit;
 
@@ -424,6 +425,232 @@ public static partial class AIJsonUtilitiesTests
 
     [Description("The type")]
     public record MyPoco([Description("The parameter")] int Key, MyEnumValue EnumValue, string? Value = "defaultValue");
+
+    [Theory]
+    [InlineData(JsonIgnoreCondition.Never, true, true, false)]
+    [InlineData(JsonIgnoreCondition.WhenWritingNull, false, true, false)]
+    [InlineData(JsonIgnoreCondition.WhenWritingDefault, false, false, false)]
+    [InlineData(JsonIgnoreCondition.Never, true, true, true)]
+    [InlineData(JsonIgnoreCondition.WhenWritingNull, false, true, true)]
+    [InlineData(JsonIgnoreCondition.WhenWritingDefault, false, false, true)]
+    public static async Task ReturnSchema_ReflectsSerializationIgnoreConditions(
+        JsonIgnoreCondition condition, bool noteRequired, bool countRequired, bool useReflection)
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            DefaultIgnoreCondition = condition,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            TypeInfoResolver = useReflection ? new DefaultJsonTypeInfoResolver() : JsonContext.Default,
+        };
+        SchemaOutput value = new("id", null, null, null, 0, null);
+        AIFunction function = AIFunctionFactory.Create((SchemaOutput input) => input, serializerOptions: options);
+        JsonElement outputSchema = function.ReturnJsonSchema!.Value;
+        JsonElement inputSchema = function.JsonSchema.GetProperty("properties").GetProperty("input");
+
+        AssertSchemaRequired(outputSchema, "id", noteRequired);
+        AssertSchemaRequired(outputSchema, "note", noteRequired);
+        AssertSchemaRequired(outputSchema, "always", true);
+        AssertSchemaRequired(outputSchema, "explicit", false);
+        AssertSchemaRequired(outputSchema, "count", countRequired);
+        AssertSchemaRequired(outputSchema, "optionalCount", noteRequired);
+        AssertSchemaRequired(inputSchema, "note", true);
+        AssertSchemaRequired(inputSchema, "explicit", true);
+        AssertSchemaRequired(AIJsonUtilities.CreateJsonSchema(typeof(SchemaOutput), serializerOptions: options), "note", true);
+
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync(new() { ["input"] = value }));
+        Assert.Equal(noteRequired, result.TryGetProperty("note", out _));
+        Assert.True(result.TryGetProperty("always", out _));
+        Assert.False(result.TryGetProperty("explicit", out _));
+        Assert.Equal(countRequired, result.TryGetProperty("count", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(outputSchema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+
+        value = new("id", "note", "always", "explicit", 1, 2);
+        result = Assert.IsType<JsonElement>(await function.InvokeAsync(new() { ["input"] = value }));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(outputSchema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
+    [Fact]
+    public static async Task ReturnSchema_HandlesNestedReferencesAndCustomPredicates()
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            TypeInfoResolver = JsonContext.Default.WithAddedModifier(typeInfo =>
+            {
+                if (typeInfo.Type == typeof(SchemaOutput))
+                {
+                    typeInfo.Properties.Single(property => property.Name == "Id").ShouldSerialize = static (_, _) => false;
+                }
+            })
+        };
+        SchemaOutput value = new("id", null, null, null, 0, null);
+        SchemaEnvelope envelope = new(value, value, [value]);
+        AIFunction function = AIFunctionFactory.Create(() => Task.FromResult(envelope), serializerOptions: options);
+
+        JsonElement outputSchema = function.ReturnJsonSchema!.Value;
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+        Assert.False(result.GetProperty("First").TryGetProperty("Id", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(outputSchema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
+    [Fact]
+    public static async Task ReturnSchema_RespectsRequiredAttributesAndSchemaTransforms()
+    {
+        JsonSerializerOptions serializerOptions = new(JsonContext.Default.Options)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        bool sawOptionalProperty = false;
+        AIJsonSchemaCreateOptions schemaOptions = new()
+        {
+            TransformSchemaNode = (context, schema) =>
+            {
+                if (context.TypeInfo.Type == typeof(SchemaRequiredOutput) && schema is JsonObject obj && obj["properties"] is not null)
+                {
+                    sawOptionalProperty = obj["required"] is not JsonArray required || !required.Any(node => node?.GetValue<string>() == "Note");
+                }
+
+                return schema;
+            },
+        };
+        AIFunction function = AIFunctionFactory.Create(
+            () => new SchemaRequiredOutput { Note = null, Number = 1 },
+            new AIFunctionFactoryOptions { SerializerOptions = serializerOptions, JsonSchemaCreateOptions = schemaOptions });
+        JsonElement outputSchema = function.ReturnJsonSchema!.Value;
+        AssertSchemaRequired(outputSchema, "Note", false);
+        AssertSchemaRequired(outputSchema, "Number", true);
+        Assert.True(sawOptionalProperty);
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(outputSchema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+
+        AIFunction strictFunction = AIFunctionFactory.Create(
+            () => new SchemaRequiredOutput { Note = null, Number = 1 },
+            new AIFunctionFactoryOptions
+            {
+                SerializerOptions = serializerOptions,
+                JsonSchemaCreateOptions = new() { TransformOptions = new() { RequireAllProperties = true } },
+            });
+        AssertSchemaRequired(strictFunction.ReturnJsonSchema!.Value, "Note", true);
+    }
+
+    [Fact]
+    public static async Task ReturnSchema_RespectsReadOnlyPropertySettings()
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            IgnoreReadOnlyProperties = true,
+        };
+        AIFunction function = AIFunctionFactory.Create(
+            () => new SchemaReadOnlyOutput("name", [1]), serializerOptions: options);
+        JsonElement schema = function.ReturnJsonSchema!.Value;
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+
+        AssertSchemaRequired(schema, "Name", false);
+        AssertSchemaRequired(schema, "Items", true);
+        Assert.False(result.TryGetProperty("Name", out _));
+        Assert.True(result.TryGetProperty("Items", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(schema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
+    [Fact]
+    public static async Task ReturnSchema_RespectsReadOnlyPropertySettingsWithConverter()
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            IgnoreReadOnlyProperties = true,
+        };
+        AIFunction function = AIFunctionFactory.Create(
+            () => new SchemaReadOnlyConverterOutput("name"), serializerOptions: options);
+        JsonElement schema = function.ReturnJsonSchema!.Value;
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+
+        AssertSchemaRequired(schema, "Name", false);
+        Assert.False(result.TryGetProperty("Name", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(schema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
+    [Theory]
+    [InlineData(JsonIgnoreCondition.Never)]
+    [InlineData(JsonIgnoreCondition.WhenWritingDefault)]
+    public static async Task ReturnSchema_RespectsPropertyDefaultOverrides(JsonIgnoreCondition condition)
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options) { DefaultIgnoreCondition = condition };
+        AIFunction function = AIFunctionFactory.Create(() => new SchemaValueOutput(0, 0), serializerOptions: options);
+        JsonElement schema = function.ReturnJsonSchema!.Value;
+        JsonElement result = Assert.IsType<JsonElement>(await function.InvokeAsync());
+
+        AssertSchemaRequired(schema, "Omit", false);
+        AssertSchemaRequired(schema, "Keep", true);
+        Assert.False(result.TryGetProperty("Omit", out _));
+        Assert.True(result.TryGetProperty("Keep", out _));
+        SchemaTestHelpers.AssertDocumentMatchesSchema(JsonNode.Parse(schema.GetRawText())!, JsonNode.Parse(result.GetRawText()));
+    }
+
+    [Fact]
+    public static void ReturnSchema_PreservesCustomResultMarshalingBehavior()
+    {
+        JsonSerializerOptions options = new(JsonContext.Default.Options)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        AIFunction function = AIFunctionFactory.Create(
+            () => new SchemaOutput("id", null, null, null, 0, null),
+            new AIFunctionFactoryOptions
+            {
+                SerializerOptions = options,
+                MarshalResult = static (result, _, _) => new ValueTask<object?>(result),
+            });
+        AssertSchemaRequired(function.ReturnJsonSchema!.Value, "Note", true);
+    }
+
+    private static void AssertSchemaRequired(JsonElement schema, string name, bool expected)
+    {
+        bool actual = schema.TryGetProperty("required", out JsonElement required) &&
+            required.EnumerateArray().Any(property => property.GetString() == name);
+        Assert.Equal(expected, actual);
+    }
+
+    public sealed record SchemaOutput(
+        string Id,
+        string? Note,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Always,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Explicit,
+        int Count,
+        int? OptionalCount);
+
+    public sealed record SchemaEnvelope(SchemaOutput First, SchemaOutput Second, List<SchemaOutput> Entries);
+
+    public sealed record SchemaValueOutput(
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Omit,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int Keep);
+
+    public sealed class SchemaReadOnlyOutput(string name, List<int> items)
+    {
+        public string Name { get; } = name;
+
+        public List<int> Items { get; } = items;
+    }
+
+    public sealed class SchemaReadOnlyConverterOutput(string name)
+    {
+        [JsonConverter(typeof(SchemaStringConverter))]
+        public string Name { get; } = name;
+    }
+
+    public sealed class SchemaStringConverter : JsonConverter<string>
+    {
+        public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetString()!;
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+    }
+
+    public sealed class SchemaRequiredOutput
+    {
+        [Required]
+        public required string? Note { get; set; }
+
+        public required int Number { get; set; }
+    }
 
     [JsonConverter(typeof(JsonStringEnumConverter<MyEnumValue>))]
     public enum MyEnumValue
@@ -1972,6 +2199,12 @@ public static partial class AIJsonUtilitiesTests
     [JsonSerializable(typeof(object[]))]
     [JsonSerializable(typeof(ClassWithNullableMaxLengthProperty))]
     [JsonSerializable(typeof(TypeWithRequiredMembers))]
+    [JsonSerializable(typeof(SchemaOutput))]
+    [JsonSerializable(typeof(SchemaEnvelope))]
+    [JsonSerializable(typeof(SchemaRequiredOutput))]
+    [JsonSerializable(typeof(SchemaReadOnlyOutput))]
+    [JsonSerializable(typeof(SchemaReadOnlyConverterOutput))]
+    [JsonSerializable(typeof(SchemaValueOutput))]
     private partial class JsonContext : JsonSerializerContext;
 
     private static bool DeepEquals(JsonElement element1, JsonElement element2)
