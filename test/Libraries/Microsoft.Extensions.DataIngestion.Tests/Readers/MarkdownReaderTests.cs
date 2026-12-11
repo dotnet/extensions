@@ -100,6 +100,49 @@ public class MarkdownReaderTests : DocumentReaderConformanceTests
     }
 
     [Fact]
+    public async Task SupportsTablesWithEmptyCells()
+    {
+        // An empty table cell (Markdig gives it a single empty ParagraphBlock) maps to null,
+        // like a cell with no blocks at all, instead of failing the whole document.
+        string markdownContent = """
+        | a | b |
+        | --- | --- |
+        |  | 1 |
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        IngestionDocumentTable documentTable = Assert.Single(document.EnumerateContent().OfType<IngestionDocumentTable>());
+        Assert.Equal(2, documentTable.Cells.GetLength(0));
+        Assert.Equal(2, documentTable.Cells.GetLength(1));
+
+        Assert.Equal("a", documentTable.Cells[0, 0]!.GetMarkdown().Trim());
+        Assert.Equal("b", documentTable.Cells[0, 1]!.GetMarkdown().Trim());
+        Assert.Null(documentTable.Cells[1, 0]); // Empty cell is null.
+        Assert.Equal("1", documentTable.Cells[1, 1]!.GetMarkdown().Trim());
+    }
+
+    [Fact]
+    public async Task SupportsTablesWithEmptyCellsInFirstRow()
+    {
+        // An empty cell in the first row must not break the check that skips a
+        // blank first row (e.g. the invalid row some parsers emit before the separator).
+        string markdownContent = """
+        |  |  |
+        | --- | --- |
+        | a | 1 |
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        IngestionDocumentTable documentTable = Assert.Single(document.EnumerateContent().OfType<IngestionDocumentTable>());
+        Assert.Equal(1, documentTable.Cells.GetLength(0));
+        Assert.Equal(2, documentTable.Cells.GetLength(1));
+        Assert.Equal("a", documentTable.Cells[0, 0]!.GetMarkdown().Trim());
+        Assert.Equal("1", documentTable.Cells[0, 1]!.GetMarkdown().Trim());
+    }
+
+    [Fact]
     public override async Task SupportsImages()
     {
         string contentType1 = "image/png";
