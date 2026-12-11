@@ -8,7 +8,6 @@ using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -524,134 +523,12 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
 
         foreach (var content in item.Contents)
         {
-            switch (content)
+            // The shared mapper keeps the realtime part shapes aligned with chat, projects nested
+            // tool outputs through the same mapping, and falls back to AIJsonUtilities.DefaultOptions
+            // (camelCase, string enums) for custom content, preserving the previous realtime format.
+            if (OtelMessageSerializer.MapContentToPart(content, _jsonSerializerOptions, AIJsonUtilities.DefaultOptions) is { } part)
             {
-                // Standard text content
-                case TextContent tc when !string.IsNullOrEmpty(tc.Text):
-                    message.Parts.Add(new OtelGenericPart { Content = tc.Text });
-                    break;
-
-                case TextReasoningContent trc when !string.IsNullOrEmpty(trc.Text):
-                    message.Parts.Add(new OtelGenericPart { Type = "reasoning", Content = trc.Text });
-                    break;
-
-                // Function call content
-                case FunctionCallContent fcc:
-                    message.Parts.Add(new RealtimeOtelToolCallPart
-                    {
-                        Id = fcc.CallId,
-                        Name = fcc.Name,
-                        Arguments = fcc.Arguments,
-                    });
-                    break;
-
-                case FunctionResultContent frc:
-                    message.Parts.Add(new OtelToolCallResponsePart
-                    {
-                        Id = frc.CallId,
-                        Response = frc.Result,
-                    });
-                    break;
-
-                // Data content (binary data)
-                case DataContent dc:
-                    message.Parts.Add(new OtelBlobPart
-                    {
-                        Content = dc.Base64Data.ToString(),
-                        MimeType = dc.MediaType,
-                        Modality = OtelMessageSerializer.DeriveModalityFromMediaType(dc.MediaType),
-                    });
-                    break;
-
-                // URI content
-                case UriContent uc:
-                    message.Parts.Add(new OtelUriPart
-                    {
-                        Uri = uc.Uri.AbsoluteUri,
-                        MimeType = uc.MediaType,
-                        Modality = OtelMessageSerializer.DeriveModalityFromMediaType(uc.MediaType),
-                    });
-                    break;
-
-                // Hosted file content
-                case HostedFileContent fc:
-                    message.Parts.Add(new OtelFilePart
-                    {
-                        FileId = fc.FileId,
-                        MimeType = fc.MediaType,
-                        Modality = OtelMessageSerializer.DeriveModalityFromMediaType(fc.MediaType),
-                    });
-                    break;
-
-                // Non-standard "generic" parts
-                case HostedVectorStoreContent vsc:
-                    message.Parts.Add(new OtelGenericPart { Type = "vector_store", Content = vsc.VectorStoreId });
-                    break;
-
-                case ErrorContent ec:
-                    message.Parts.Add(new OtelGenericPart { Type = "error", Content = ec.Message });
-                    break;
-
-                // MCP server tool content
-                case McpServerToolCallContent mstcc:
-                    message.Parts.Add(new OtelServerToolCallPart<OtelMcpToolCall>
-                    {
-                        Id = mstcc.CallId,
-                        Name = mstcc.Name,
-                        ServerToolCall = new OtelMcpToolCall
-                        {
-                            Arguments = mstcc.Arguments as IReadOnlyDictionary<string, object?> ?? mstcc.Arguments?.ToDictionary(k => k.Key, v => v.Value),
-                            ServerName = mstcc.ServerName,
-                        },
-                    });
-                    break;
-
-                case McpServerToolResultContent mstrc:
-                    message.Parts.Add(new OtelServerToolCallResponsePart<OtelMcpToolCallResponse>
-                    {
-                        Id = mstrc.CallId,
-                        ServerToolCallResponse = new OtelMcpToolCallResponse
-                        {
-                            Output = mstrc.Outputs,
-                        },
-                    });
-                    break;
-
-                default:
-                    // For unknown content types, try to serialize them
-                    JsonElement element = default;
-                    try
-                    {
-                        JsonTypeInfo? unknownContentTypeInfo = null;
-                        if (_jsonSerializerOptions?.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? ctsi) ?? false)
-                        {
-                            unknownContentTypeInfo = ctsi;
-                        }
-                        else if (AIJsonUtilities.DefaultOptions.TryGetTypeInfo(content.GetType(), out JsonTypeInfo? dtsi))
-                        {
-                            unknownContentTypeInfo = dtsi;
-                        }
-
-                        if (unknownContentTypeInfo is not null)
-                        {
-                            element = JsonSerializer.SerializeToElement(content, unknownContentTypeInfo);
-                        }
-                    }
-                    catch
-                    {
-                        // Ignore serialization failures
-                    }
-
-                    if (element.ValueKind != JsonValueKind.Undefined)
-                    {
-                        message.Parts.Add(new OtelGenericPart
-                        {
-                            Type = content.GetType().Name,
-                            Content = element,
-                        });
-                    }
-
-                    break;
+                message.Parts.Add(part);
             }
         }
 
@@ -927,12 +804,4 @@ internal sealed class RealtimeOtelMessage
 {
     public string? Role { get; set; }
     public List<object> Parts { get; set; } = [];
-}
-
-internal sealed class RealtimeOtelToolCallPart
-{
-    public string Type { get; set; } = "tool_call";
-    public string? Id { get; set; }
-    public string? Name { get; set; }
-    public IDictionary<string, object?>? Arguments { get; set; }
 }

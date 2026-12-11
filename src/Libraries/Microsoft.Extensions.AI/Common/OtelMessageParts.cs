@@ -81,6 +81,18 @@ internal sealed class OtelMcpToolCall
     public IReadOnlyDictionary<string, object?>? Arguments { get; set; }
 }
 
+internal sealed class OtelWebSearchToolCall
+{
+    public string Type { get; set; } = "web_search";
+    public IList<string>? Queries { get; set; }
+}
+
+internal sealed class OtelWebSearchToolCallResponse
+{
+    public string Type { get; set; } = "web_search";
+    public object? Output { get; set; }
+}
+
 internal sealed class OtelFunction
 {
     public string Type { get; set; } = "function";
