@@ -6,6 +6,7 @@ using System.Net;
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.ServiceDiscovery.Http;
@@ -287,6 +288,109 @@ public class ServiceEndpointResolverTests
             var ip = Assert.IsType<IPEndPoint>(sep.EndPoint);
             Assert.Equal(IPAddress.Parse("127.1.1.1"), ip.Address);
             Assert.Equal(8080, ip.Port);
+        }
+    }
+
+    [Fact]
+    public async Task DisposeDuringBackgroundRefresh_DoesNotLogResolutionFailed()
+    {
+        var logProvider = new CollectingLoggerProvider();
+        var changeTokenSource = new CancellationTokenSource();
+        var refreshStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var innerResolver = new FakeEndpointResolver(
+            resolveAsync: async (collection, ct) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    collection.AddChangeToken(new CancellationChangeToken(changeTokenSource.Token));
+                    collection.Endpoints.Add(ServiceEndpoint.Create(new IPEndPoint(IPAddress.Parse("127.1.1.1"), 8080)));
+                    return;
+                }
+
+                refreshStarted.TrySetResult(true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            },
+            disposeAsync: () => default);
+        var resolverProvider = new FakeEndpointResolverProvider(name => (true, innerResolver));
+        var services = new ServiceCollection()
+            .AddSingleton<ILoggerProvider>(logProvider)
+            .AddSingleton<IServiceEndpointProviderFactory>(resolverProvider)
+            .AddServiceDiscoveryCore()
+            .BuildServiceProvider();
+        var watcherFactory = services.GetRequiredService<ServiceEndpointWatcherFactory>();
+
+        ServiceEndpointWatcher watcher;
+        await using ((watcher = watcherFactory.CreateWatcher("http://basket")).ConfigureAwait(false))
+        {
+            var initialEndpoints = await watcher.GetEndpointsAsync(CancellationToken.None);
+            Assert.Single(initialEndpoints.Endpoints);
+
+            // Trigger a background refresh via the change token, then dispose
+            // the watcher while the refresh is waiting on the token.
+            changeTokenSource.Cancel();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await refreshStarted.Task.WaitAsync(timeout.Token);
+        }
+
+        // Disposal cancelled the refresh; that cancellation must not be
+        // logged as a resolution error (EventId 4, ResolutionFailed).
+        Assert.DoesNotContain(logProvider.Entries, entry => entry.Level == LogLevel.Error);
+        Assert.DoesNotContain(logProvider.Entries, entry => entry.EventId.Id == 4);
+    }
+
+    [Fact]
+    public async Task RefreshThrows_LogsResolutionFailed()
+    {
+        var logProvider = new CollectingLoggerProvider();
+        var innerResolver = new FakeEndpointResolver(
+            resolveAsync: async (collection, ct) =>
+            {
+                await Task.CompletedTask.ConfigureAwait(false);
+                throw new InvalidOperationException("throwing");
+            },
+            disposeAsync: () => default);
+        var resolverProvider = new FakeEndpointResolverProvider(name => (true, innerResolver));
+        var services = new ServiceCollection()
+            .AddSingleton<ILoggerProvider>(logProvider)
+            .AddSingleton<IServiceEndpointProviderFactory>(resolverProvider)
+            .AddServiceDiscoveryCore()
+            .BuildServiceProvider();
+        var watcherFactory = services.GetRequiredService<ServiceEndpointWatcherFactory>();
+
+        var watcher = watcherFactory.CreateWatcher("http://basket");
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () => await watcher.GetEndpointsAsync(CancellationToken.None));
+        Assert.Equal("throwing", exception.Message);
+        await watcher.DisposeAsync();
+
+        // A genuine provider failure must still be logged as an error.
+        Assert.Contains(logProvider.Entries, entry => entry.Level == LogLevel.Error && entry.EventId.Id == 4);
+    }
+
+    private sealed class CollectingLoggerProvider : ILoggerProvider
+    {
+        public List<(LogLevel Level, EventId EventId, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new CollectingLogger(this);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CollectingLogger(CollectingLoggerProvider provider) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                lock (provider.Entries)
+                {
+                    provider.Entries.Add((logLevel, eventId, formatter(state, exception), exception));
+                }
+            }
         }
     }
 }
