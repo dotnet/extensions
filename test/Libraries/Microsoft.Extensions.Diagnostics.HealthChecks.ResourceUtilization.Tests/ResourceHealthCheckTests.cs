@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Diagnostics.Metrics;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Diagnostics.ResourceMonitoring;
 using Microsoft.Extensions.Options;
@@ -109,13 +108,13 @@ public class ResourceHealthCheckTests
             Mock.Of<IResourceMonitor>(),
             Microsoft.Extensions.Options.Options.Create(new ResourceMonitoringOptions()));
 
-        using var meter = new Meter("Microsoft.Extensions.Diagnostics.ResourceMonitoring");
+        using var meter = new System.Diagnostics.Metrics.Meter("Microsoft.Extensions.Diagnostics.ResourceMonitoring");
         _ = meter.CreateObservableUpDownCounter<long>(
             "system.network.connections",
             () => new[]
             {
-                new Measurement<long>(120, new System.Diagnostics.TagList { new("system.network.state", "established") }),
-                new Measurement<long>(60, new System.Diagnostics.TagList { new("system.network.state", "listen") })
+                new System.Diagnostics.Metrics.Measurement<long>(120, new System.Diagnostics.TagList { new("system.network.state", "established") }),
+                new System.Diagnostics.Metrics.Measurement<long>(60, new System.Diagnostics.TagList { new("system.network.state", "listen") })
             },
             unit: "{connection}",
             description: "Number of network connections by state.");
