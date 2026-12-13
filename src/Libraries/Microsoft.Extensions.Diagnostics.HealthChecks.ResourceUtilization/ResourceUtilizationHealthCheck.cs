@@ -27,56 +27,39 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
     private IResourceMonitor? _dataTracker;
     private double _cpuUsedPercentage;
     private double _memoryUsedPercentage;
+    private long _networkConnectionsCount;
 
 #pragma warning disable EA0014 // The async method doesn't support cancellation
     public static Task<HealthCheckResult> EvaluateHealthStatusAsync(double cpuUsedPercentage, double memoryUsedPercentage, ResourceUtilizationHealthCheckOptions options)
+        => EvaluateHealthStatusAsync(cpuUsedPercentage, memoryUsedPercentage, 0, options);
+
+    public static Task<HealthCheckResult> EvaluateHealthStatusAsync(double cpuUsedPercentage, double memoryUsedPercentage, long networkConnectionsCount, ResourceUtilizationHealthCheckOptions options)
     {
         IReadOnlyDictionary<string, object> data = new Dictionary<string, object>
         {
             { "CpuUsedPercentage", cpuUsedPercentage },
             { "MemoryUsedPercentage", memoryUsedPercentage },
+            { "NetworkConnectionsCount", networkConnectionsCount },
         };
 
         bool cpuUnhealthy = cpuUsedPercentage > options.CpuThresholds.UnhealthyUtilizationPercentage;
         bool memoryUnhealthy = memoryUsedPercentage > options.MemoryThresholds.UnhealthyUtilizationPercentage;
+        bool networkUnhealthy = networkConnectionsCount > options.NetworkThresholds.UnhealthyConnectionsCount;
 
-        if (cpuUnhealthy || memoryUnhealthy)
+        if (cpuUnhealthy || memoryUnhealthy || networkUnhealthy)
         {
-            string message;
-            if (cpuUnhealthy && memoryUnhealthy)
-            {
-                message = "CPU and memory usage is above the limit";
-            }
-            else if (cpuUnhealthy)
-            {
-                message = "CPU usage is above the limit";
-            }
-            else
-            {
-                message = "Memory usage is above the limit";
-            }
+            string message = $"{BuildResourceList(cpuUnhealthy, memoryUnhealthy, networkUnhealthy)} usage is above the limit";
 
             return Task.FromResult(HealthCheckResult.Unhealthy(message, data: data));
         }
 
         bool cpuDegraded = cpuUsedPercentage > options.CpuThresholds.DegradedUtilizationPercentage;
         bool memoryDegraded = memoryUsedPercentage > options.MemoryThresholds.DegradedUtilizationPercentage;
+        bool networkDegraded = networkConnectionsCount > options.NetworkThresholds.DegradedConnectionsCount;
 
-        if (cpuDegraded || memoryDegraded)
+        if (cpuDegraded || memoryDegraded || networkDegraded)
         {
-            string message;
-            if (cpuDegraded && memoryDegraded)
-            {
-                message = "CPU and memory usage is close to the limit";
-            }
-            else if (cpuDegraded)
-            {
-                message = "CPU usage is close to the limit";
-            }
-            else
-            {
-                message = "Memory usage is close to the limit";
-            }
+            string message = $"{BuildResourceList(cpuDegraded, memoryDegraded, networkDegraded)} usage is close to the limit";
 
             return Task.FromResult(HealthCheckResult.Degraded(message, data: data));
         }
@@ -84,6 +67,32 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
         return Task.FromResult(HealthCheckResult.Healthy(data: data));
     }
 #pragma warning restore EA0014 // The async method doesn't support cancellation
+
+    private static string BuildResourceList(bool cpu, bool memory, bool network)
+    {
+        List<string> resources = new(3);
+        if (cpu)
+        {
+            resources.Add("CPU");
+        }
+
+        if (memory)
+        {
+            resources.Add(resources.Count == 0 ? "Memory" : "memory");
+        }
+
+        if (network)
+        {
+            resources.Add(resources.Count == 0 ? "Network connections" : "network connections");
+        }
+
+        return resources.Count switch
+        {
+            1 => resources[0],
+            2 => $"{resources[0]} and {resources[1]}",
+            _ => $"{resources[0]}, {resources[1]} and {resources[2]}",
+        };
+    }
 
 #if !NETFRAMEWORK
     /// <summary>
@@ -121,6 +130,7 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
         };
 
         _meterListener.SetMeasurementEventCallback<double>(OnMeasurementRecorded);
+        _meterListener.SetMeasurementEventCallback<long>(OnNetworkMeasurementRecorded);
         _meterListener.Start();
     }
 #else
@@ -145,6 +155,7 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
         };
 
         _meterListener.SetMeasurementEventCallback<double>(OnMeasurementRecorded);
+        _meterListener.SetMeasurementEventCallback<long>(OnNetworkMeasurementRecorded);
         _meterListener.Start();
     }
 #endif
@@ -162,9 +173,12 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
             return ObsoleteCheckHealthAsync(cancellationToken);
         }
 
+        // The connections instrument reports one measurement per connection state and IP version,
+        // so reset the total and let the measurement callback sum this recording cycle's values.
+        _networkConnectionsCount = 0;
         _meterListener!.RecordObservableInstruments();
 
-        return EvaluateHealthStatusAsync(_cpuUsedPercentage, _memoryUsedPercentage, _options);
+        return EvaluateHealthStatusAsync(_cpuUsedPercentage, _memoryUsedPercentage, _networkConnectionsCount, _options);
     }
 
     /// <inheritdoc />
@@ -203,6 +217,16 @@ internal sealed partial class ResourceUtilizationHealthCheck : IHealthCheck, IDi
             case ResourceUtilizationInstruments.ContainerMemoryLimitUtilization:
                 _memoryUsedPercentage = measurement * _multiplier;
                 break;
+        }
+    }
+
+    private void OnNetworkMeasurementRecorded(
+        Instrument instrument, long measurement,
+        ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state)
+    {
+        if (instrument.Name == ResourceUtilizationInstruments.SystemNetworkConnections)
+        {
+            _networkConnectionsCount += measurement;
         }
     }
 }

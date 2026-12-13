@@ -51,6 +51,11 @@ builder.Services.AddHealthChecks()
             DegradedUtilizationPercentage = 80,
             UnhealthyUtilizationPercentage = 90,
         };
+        o.NetworkThresholds = new NetworkUsageThresholds
+        {
+            DegradedConnectionsCount = 800,
+            UnhealthyConnectionsCount = 1000,
+        };
         o.SamplingWindow = TimeSpan.FromSeconds(5);
     });
 
@@ -62,6 +67,8 @@ app.Run();
 ```
 
 `CpuThresholds` and `MemoryThresholds`'s percentages default to `null` and will not be reported as degraded or unhealthy unless configured. The `SamplingWindow` defaults to 5 seconds.
+
+`NetworkThresholds` defaults to `null` connection counts and will not be reported as degraded or unhealthy unless configured. Network usage is the total number of TCP connections reported by Resource Monitoring's `system.network.connections` instrument (summed across all connection states and IP versions); there is no container quota for network usage, so the thresholds are absolute connection counts rather than percentages. Network usage is only evaluated when `UseObservableResourceMonitoringInstruments` is set to `true`, because the obsolete `IResourceMonitor` API does not provide network data. The health check result data includes `CpuUsedPercentage`, `MemoryUsedPercentage`, and `NetworkConnectionsCount`.
 
 ## Feedback & Contributing
 
