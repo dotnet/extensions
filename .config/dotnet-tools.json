@@ -9,13 +9,13 @@
       ]
     },
     "dotnet-reportgenerator-globaltool": {
-      "version": "5.5.11",
+      "version": "5.6.2",
       "commands": [
         "reportgenerator"
       ]
     },
     "microsoft.visualstudio.slngen.tool": {
-      "version": "12.0.58",
+      "version": "13.0.4",
       "commands": [
         "slngen"
       ]

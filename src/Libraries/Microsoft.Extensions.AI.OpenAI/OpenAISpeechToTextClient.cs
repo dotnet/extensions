@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.ClientModel;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -125,11 +126,13 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
         }
         else
         {
-            await foreach (var update in _audioClient.TranscribeAudioStreamingAsync(
+            AsyncStreamingResult<StreamingAudioTranscriptionUpdate> streamingResult = await _audioClient.TranscribeAudioStreamingAsync(
                 audioSpeechStream,
                 filename,
                 ToOpenAITranscriptionOptions(options),
-                cancellationToken).ConfigureAwait(false))
+                cancellationToken).ConfigureAwait(false);
+
+            await foreach (var update in ((IAsyncEnumerable<StreamingAudioTranscriptionUpdate>)streamingResult).ConfigureAwait(false))
             {
                 SpeechToTextResponseUpdate result = new()
                 {
@@ -236,6 +239,13 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
             header.Slice(4, 4).SequenceEqual("ftyp"u8))
         {
             return "m4a";
+        }
+
+        // Ogg: "OggS" at offset 0 (RFC 3533).
+        if (header.Length >= 4 &&
+            header.Slice(0, 4).SequenceEqual("OggS"u8))
+        {
+            return "ogg";
         }
 
         // MP3: ID3v2 tag at offset 0.

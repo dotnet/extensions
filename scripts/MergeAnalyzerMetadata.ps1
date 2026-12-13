@@ -11,7 +11,7 @@ Write-Output "Building DiagConfig tool"
 & dotnet build $Project --nologo --verbosity q
 
 Write-Output "Creating solution file"
-& $SlnGen -all -nolaunch -quiet
+& $SlnGen -all -quiet
 
 Write-Output "Restoring packages"
 & dotnet restore --nologo --verbosity q

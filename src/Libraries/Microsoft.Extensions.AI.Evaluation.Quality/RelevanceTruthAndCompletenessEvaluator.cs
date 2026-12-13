@@ -38,6 +38,15 @@ namespace Microsoft.Extensions.AI.Evaluation.Quality;
 /// <para>
 /// <b>GPT-4o</b>
 /// </para>
+/// <para>
+/// <b>Using a reasoning model as the judge:</b> this evaluator sends fixed <see cref="ChatOptions"/> to the judge chat
+/// client: <see cref="ChatOptions.Temperature"/> is 0 and <see cref="ChatOptions.ResponseFormat"/> is <see
+/// cref="ChatResponseFormat.Json"/>. Reasoning models (for example, the GPT-5 family and the o-series) do not support <see
+/// cref="ChatOptions.Temperature"/>, so requests to such a model are rejected unless it is cleared. To use a reasoning
+/// model as the judge, wrap it with <c>ConfigureOptions</c> on the <c>ChatClientBuilder</c> to set <see
+/// cref="ChatOptions.Temperature"/> to <see langword="null"/>. Note that without <see cref="ChatOptions.Temperature"/> set
+/// to 0, scores are less deterministic, and the evaluation prompts were tuned for GPT-4o.
+/// </para>
 /// </remarks>
 /// <related type="Article" href="https://learn.microsoft.com/dotnet/ai/tutorials/evaluate-with-reporting">
 /// Tutorial: Evaluate a model's response with response caching and reporting.

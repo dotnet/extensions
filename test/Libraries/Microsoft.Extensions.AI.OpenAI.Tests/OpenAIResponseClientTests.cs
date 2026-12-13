@@ -33,6 +33,14 @@ public class OpenAIResponseClientTests
     }
 
     [Fact]
+    public void GetStreamingResponseAsync_NullMessages_ThrowsSynchronously()
+    {
+        using IChatClient client = new OpenAIClient(new ApiKeyCredential("key")).GetResponsesClient().AsIChatClient("model");
+
+        Assert.Throws<ArgumentNullException>("messages", () => client.GetStreamingResponseAsync(null!));
+    }
+
+    [Fact]
     public void AsIChatClient_ProducesExpectedMetadata()
     {
         Uri endpoint = new("http://localhost/some/endpoint");
@@ -164,7 +172,7 @@ public class OpenAIResponseClientTests
         Assert.Equal(ChatRole.Assistant, response.Messages.Single().Role);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         Assert.NotNull(response.Usage);
         Assert.Equal(26, response.Usage.InputTokenCount);
@@ -1008,7 +1016,7 @@ public class OpenAIResponseClientTests
         Assert.Empty(response.Text);
         Assert.Equal("computer-use-preview-2025-03-11", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
         ChatMessage responseMessage = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, responseMessage.Role);
         Assert.Equal(2, responseMessage.Contents.Count);
@@ -1475,7 +1483,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_67d327649b288191aeb46a824e49dc40058a5e08c46a181d", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         Assert.Equal(2, response.Messages.Count);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -1728,7 +1736,7 @@ public class OpenAIResponseClientTests
             Assert.Equal("resp_06ee3b1962eeb8470068e6b21c377081a3a20dbf60eee7a736", response.ConversationId);
             Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
             Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_759_949_340), response.CreatedAt);
-            Assert.Null(response.FinishReason);
+            Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
             var message = Assert.Single(response.Messages);
             Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -2105,7 +2113,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_68be416397ec81918c48ef286530b8140384f747588fc3f5", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_757_299_043), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         var message = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -2725,7 +2733,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_689023b0fa88819f99f48aff343d5ad50475557f6fefb5f0", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_757_299_100), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         var message = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -3357,7 +3365,7 @@ public class OpenAIResponseClientTests
     }
 
     [Fact]
-    public async Task GetStreamingResponseAsync_BackgroundResponses_StreamResumption_WithMessages()
+    public void GetStreamingResponseAsync_BackgroundResponses_StreamResumption_WithMessages()
     {
         using VerbatimHttpHandler handler = new(string.Empty, string.Empty);
         using HttpClient httpClient = new(handler);
@@ -3373,14 +3381,7 @@ public class OpenAIResponseClientTests
             }
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-        {
-            await foreach (var update in client.GetStreamingResponseAsync("Please book a hotel for me", chatOptions))
-#pragma warning disable S108 // Nested blocks of code should not be left empty
-            {
-            }
-#pragma warning restore S108 // Nested blocks of code should not be left empty
-        });
+        Assert.Throws<InvalidOperationException>(() => client.GetStreamingResponseAsync("Please book a hotel for me", chatOptions));
     }
 
     [Fact]

@@ -16,7 +16,7 @@ rm -f SDK.sln*
 
 ```powershell
 Remove-Item SDK.sln* -Force -ErrorAction SilentlyContinue
-.\build.cmd -vs AI -nolaunch
+.\build.cmd -vs AI
 .\build.cmd -build -test
 ```
 
