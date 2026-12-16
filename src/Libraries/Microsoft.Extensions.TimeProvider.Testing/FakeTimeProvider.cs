@@ -279,33 +279,46 @@ public class FakeTimeProvider : TimeProvider
             }
 
             var oldTicks = _now.Ticks;
+            var completed = false;
 
-            // invoke the callback
-            candidate.InvokeCallback();
-
-            var newTicks = _now.Ticks;
-
-            // see if we need to reschedule the waiter
-            if (candidate.Period > 0)
+            try
             {
-                // update the waiter's state
-                candidate.ScheduledOn = newTicks;
+                // invoke the callback
+                candidate.InvokeCallback();
+                completed = true;
+            }
+            finally
+            {
+                var newTicks = _now.Ticks;
 
-                if (oldTicks != newTicks)
+                // see if we need to reschedule the waiter
+                if (candidate.Period > 0)
                 {
-                    // time changed while in the callback, readjust the wake time accordingly
-                    candidate.WakeupTime = newTicks + candidate.Period;
+                    // update the waiter's state
+                    candidate.ScheduledOn = newTicks;
+
+                    if (oldTicks != newTicks)
+                    {
+                        // time changed while in the callback, readjust the wake time accordingly
+                        candidate.WakeupTime = newTicks + candidate.Period;
+                    }
+                    else
+                    {
+                        // move on to the next period
+                        candidate.WakeupTime += candidate.Period;
+                    }
                 }
                 else
                 {
-                    // move on to the next period
-                    candidate.WakeupTime += candidate.Period;
+                    // this waiter is never running again, so remove from the set.
+                    RemoveWaiter(candidate);
                 }
-            }
-            else
-            {
-                // this waiter is never running again, so remove from the set.
-                RemoveWaiter(candidate);
+
+                if (!completed)
+                {
+                    // the callback threw and we're on our way out, so let the next caller wake the remaining waiters
+                    _wakeWaitersGate = 0;
+                }
             }
         }
     }

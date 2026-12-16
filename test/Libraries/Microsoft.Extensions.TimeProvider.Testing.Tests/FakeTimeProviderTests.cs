@@ -497,6 +497,50 @@ public class FakeTimeProviderTests
     }
 
     [Fact]
+    public void Advance_TimerCallbackThrows_OtherTimersStillFire()
+    {
+        var calls = new List<object?>();
+        var timeProvider = new FakeTimeProvider();
+        var oneSecond = TimeSpan.FromSeconds(1);
+
+        using var throwing = timeProvider.CreateTimer(_ => throw new InvalidOperationException(), null, oneSecond, Timeout.InfiniteTimeSpan);
+        using var alsoDue = timeProvider.CreateTimer(calls.Add, "also due", oneSecond + TimeSpan.FromTicks(1), Timeout.InfiniteTimeSpan);
+        using var later = timeProvider.CreateTimer(calls.Add, "later", oneSecond + oneSecond, Timeout.InfiniteTimeSpan);
+
+        Assert.Throws<InvalidOperationException>(() => timeProvider.Advance(oneSecond + TimeSpan.FromTicks(1)));
+        Assert.Empty(calls);
+
+        // the timer that was due as well fires the next time the provider is used
+        timeProvider.Advance(TimeSpan.Zero);
+        Assert.Equal(new[] { "also due" }, calls);
+
+        timeProvider.Advance(oneSecond);
+        Assert.Equal(new[] { "also due", "later" }, calls);
+        Assert.Empty(timeProvider.Waiters);
+    }
+
+    [Fact]
+    public void Advance_PeriodicTimerCallbackThrows_FiresAgainAfterPeriod()
+    {
+        var calls = 0;
+        var timeProvider = new FakeTimeProvider();
+        var oneSecond = TimeSpan.FromSeconds(1);
+
+        using var timer = timeProvider.CreateTimer(_ =>
+        {
+            calls++;
+            throw new InvalidOperationException();
+        }, null, oneSecond, oneSecond);
+
+        Assert.Throws<InvalidOperationException>(() => timeProvider.Advance(oneSecond));
+        timeProvider.Advance(TimeSpan.Zero);
+        Assert.Equal(1, calls);
+
+        Assert.Throws<InvalidOperationException>(() => timeProvider.Advance(oneSecond));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public void GetUtcNow_ResetGateUnderLock_PreventsContextSwitchingIssuesWithTimerCallback()
     {
         // Arrange
