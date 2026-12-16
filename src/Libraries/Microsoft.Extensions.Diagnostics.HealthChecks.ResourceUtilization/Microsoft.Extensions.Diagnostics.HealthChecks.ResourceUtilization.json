@@ -2,6 +2,26 @@
   "Name": "Microsoft.Extensions.Diagnostics.HealthChecks.ResourceUtilization, Version=8.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35",
   "Types": [
     {
+      "Type": "class Microsoft.Extensions.Diagnostics.HealthChecks.NetworkUsageThresholds",
+      "Stage": "Stable",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.HealthChecks.NetworkUsageThresholds.NetworkUsageThresholds();",
+          "Stage": "Stable"
+        }
+      ],
+      "Properties": [
+        {
+          "Member": "long? Microsoft.Extensions.Diagnostics.HealthChecks.NetworkUsageThresholds.DegradedConnectionsCount { get; set; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "long? Microsoft.Extensions.Diagnostics.HealthChecks.NetworkUsageThresholds.UnhealthyConnectionsCount { get; set; }",
+          "Stage": "Stable"
+        }
+      ]
+    },
+    {
       "Type": "class Microsoft.Extensions.Diagnostics.HealthChecks.ResourceUsageThresholds",
       "Stage": "Stable",
       "Methods": [
@@ -75,6 +95,10 @@
         },
         {
           "Member": "Microsoft.Extensions.Diagnostics.HealthChecks.ResourceUsageThresholds Microsoft.Extensions.Diagnostics.HealthChecks.ResourceUtilizationHealthCheckOptions.MemoryThresholds { get; set; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.HealthChecks.NetworkUsageThresholds Microsoft.Extensions.Diagnostics.HealthChecks.ResourceUtilizationHealthCheckOptions.NetworkThresholds { get; set; }",
           "Stage": "Stable"
         },
         {
