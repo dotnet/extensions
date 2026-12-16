@@ -829,11 +829,17 @@ public static partial class AIFunctionFactory
             Name = key.Name ?? key.Method.GetCustomAttribute<AIFunctionNameAttribute>(inherit: true)?.Name ?? key.Method.GetCustomAttribute<DisplayNameAttribute>(inherit: true)?.DisplayName ?? GetFunctionName(key.Method);
             Description = key.Description ?? key.Method.GetCustomAttribute<DescriptionAttribute>(inherit: true)?.Description ?? string.Empty;
             JsonSerializerOptions = serializerOptions;
-            ReturnJsonSchema = returnType is null || key.ExcludeResultSchema ? null : AIJsonUtilities.CreateJsonSchema(
-                NormalizeReturnType(returnType, serializerOptions),
-                description: GetReturnParameterDescription(key.Method),
-                serializerOptions: serializerOptions,
-                inferenceOptions: schemaOptions);
+            ReturnJsonSchema = returnType is null || key.ExcludeResultSchema ? null :
+                key.MarshalResult is null ? AIJsonUtilities.CreateJsonSchemaForSerialization(
+                    NormalizeReturnType(returnType, serializerOptions),
+                    description: GetReturnParameterDescription(key.Method),
+                    serializerOptions: serializerOptions,
+                    inferenceOptions: schemaOptions) :
+                AIJsonUtilities.CreateJsonSchema(
+                    NormalizeReturnType(returnType, serializerOptions),
+                    description: GetReturnParameterDescription(key.Method),
+                    serializerOptions: serializerOptions,
+                    inferenceOptions: schemaOptions);
 
             JsonSchema = AIJsonUtilities.CreateFunctionJsonSchema(
                 key.Method,
