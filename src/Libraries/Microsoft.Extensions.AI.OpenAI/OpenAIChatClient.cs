@@ -692,7 +692,10 @@ internal sealed partial class OpenAIChatClient : IChatClient
             ChatResponseFormatText => OpenAI.Chat.ChatResponseFormat.CreateTextFormat(),
 
 #pragma warning disable OPENAI001 // OpenAIJsonContext is marked as experimental since it relies on source-generated serializers
-            ChatResponseFormatJson jsonFormat when OpenAIClientExtensions.StrictSchemaTransformCache.GetOrCreateTransformedSchema(jsonFormat) is { } jsonSchema =>
+            ChatResponseFormatJson jsonFormat when
+                (OpenAIClientExtensions.HasStrict(options?.AdditionalProperties) is false ?
+                    jsonFormat.Schema :
+                    OpenAIClientExtensions.StrictSchemaTransformCache.GetOrCreateTransformedSchema(jsonFormat)) is { } jsonSchema =>
                  OpenAI.Chat.ChatResponseFormat.CreateJsonSchemaFormat(
                     jsonFormat.SchemaName ?? "json_schema",
                     BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(jsonSchema, OpenAIJsonContext.Default.JsonElement)),
