@@ -71,8 +71,15 @@ internal static class MarkdownParser
         return result;
     }
 
-    private static bool IsEmptyBlock(Block block) // Block with no text. Sample: QuoteBlock the next block is a quote.
-        => block is LeafBlock emptyLeafBlock && (emptyLeafBlock.Inline is null || emptyLeafBlock.Inline.FirstChild is null);
+    // Block with no text. Sample: QuoteBlock the next block is a quote.
+    // Code (fenced, indented and math) and HTML blocks keep their text in Lines, not Inline.
+    private static bool IsEmptyBlock(Block block) => block switch
+    {
+        CodeBlock code => code.Lines.Count == 0,
+        HtmlBlock html => html.Lines.Count == 0,
+        LeafBlock leaf => leaf.Inline?.FirstChild is null,
+        _ => false,
+    };
 
     private static IngestionDocumentElement MapBlock(string documentMarkdown, bool previousWasBreak, Block block)
     {
@@ -82,8 +89,10 @@ internal static class MarkdownParser
         {
             LeafBlock leafBlock => MapLeafBlockToElement(leafBlock, previousWasBreak, elementMarkdown),
             ListBlock listBlock => MapListBlock(listBlock, previousWasBreak, documentMarkdown, elementMarkdown),
-            QuoteBlock quoteBlock => MapQuoteBlock(quoteBlock, previousWasBreak, documentMarkdown, elementMarkdown),
             Table table => new IngestionDocumentTable(elementMarkdown, GetCells(table, documentMarkdown)),
+
+            // Quotes, footnote groups, definition lists, custom containers, etc.
+            ContainerBlock container => MapContainerBlock(container, previousWasBreak, documentMarkdown, elementMarkdown),
             _ => throw new NotSupportedException($"Block type '{block.GetType().Name}' is not supported.")
         };
 
@@ -109,9 +118,20 @@ internal static class MarkdownParser
             },
             CodeBlock codeBlock => new IngestionDocumentParagraph(elementMarkdown)
             {
-                Text = GetText(codeBlock.Inline),
+                Text = codeBlock.Lines.ToString(),
             },
-            _ => throw new NotSupportedException($"Block type '{block.GetType().Name}' is not supported.")
+            HtmlBlock htmlBlock => new IngestionDocumentParagraph(elementMarkdown)
+            {
+                Text = htmlBlock.Lines.ToString(),
+            },
+            LeafBlock { Inline: not null } other => new IngestionDocumentParagraph(elementMarkdown)
+            {
+                Text = GetText(other.Inline),
+            },
+            _ => new IngestionDocumentParagraph(elementMarkdown)
+            {
+                Text = elementMarkdown,
+            },
         };
 
     private static IngestionDocumentImage MapImage(string elementMarkdown, LinkInline link)
@@ -156,43 +176,47 @@ internal static class MarkdownParser
     private static IngestionDocumentSection MapListBlock(ListBlock listBlock, bool previousWasBreak, string documentMarkdown, string listMarkdown)
     {
         IngestionDocumentSection list = new(listMarkdown);
-        foreach (Block? item in listBlock)
+        foreach (ListItemBlock item in listBlock.OfType<ListItemBlock>())
         {
-            if (item is not ListItemBlock listItemBlock)
+            for (int i = 0; i < item.Count; i++)
             {
-                continue;
-            }
-
-            foreach (Block? child in listItemBlock)
-            {
-                if (child is not LeafBlock leafBlock || IsEmptyBlock(leafBlock))
+                Block child = item[i];
+                if (IsEmptyBlock(child))
                 {
                     continue; // Skip empty blocks in lists
                 }
 
-                string childMarkdown = documentMarkdown.Substring(leafBlock.Span.Start, leafBlock.Span.Length);
-                IngestionDocumentElement element = MapLeafBlockToElement(leafBlock, previousWasBreak, childMarkdown);
-                list.Elements.Add(element);
+                if (i == 0 && child is ParagraphBlock paragraph)
+                {
+                    // Start at the item's marker, so "3." and "*" are kept in the markdown.
+                    string itemMarkdown = documentMarkdown.Substring(item.Span.Start, paragraph.Span.End - item.Span.Start + 1);
+                    list.Elements.Add(MapLeafBlockToElement(paragraph, previousWasBreak, itemMarkdown));
+                }
+                else
+                {
+                    // Sublists, code blocks, quotes, etc.
+                    list.Elements.Add(MapBlock(documentMarkdown, previousWasBreak, child));
+                }
             }
         }
 
         return list;
     }
 
-    private static IngestionDocumentSection MapQuoteBlock(QuoteBlock quoteBlock, bool previousWasBreak, string documentMarkdown, string elementMarkdown)
+    private static IngestionDocumentSection MapContainerBlock(ContainerBlock containerBlock, bool previousWasBreak, string documentMarkdown, string elementMarkdown)
     {
-        IngestionDocumentSection quote = new(elementMarkdown);
-        foreach (Block child in quoteBlock)
+        IngestionDocumentSection section = new(elementMarkdown);
+        foreach (Block child in containerBlock)
         {
             if (IsEmptyBlock(child))
             {
-                continue; // Skip empty blocks in quotes
+                continue; // Skip empty blocks in containers
             }
 
-            quote.Elements.Add(MapBlock(documentMarkdown, previousWasBreak, child));
+            section.Elements.Add(MapBlock(documentMarkdown, previousWasBreak, child));
         }
 
-        return quote;
+        return section;
     }
 
     private static string? GetText(ContainerInline? containerInline)
