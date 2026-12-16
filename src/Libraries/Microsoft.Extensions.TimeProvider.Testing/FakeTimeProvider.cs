@@ -222,13 +222,11 @@ public class FakeTimeProvider : TimeProvider
             waiter.WakeupTime = _now.Ticks + dueTime;
             _ = Waiters.Add(waiter);
         }
-
-        WakeWaiters();
     }
 
     internal event EventHandler? GateOpening;
 
-    private void WakeWaiters()
+    internal void WakeWaiters()
     {
         if (Interlocked.CompareExchange(ref _wakeWaitersGate, 1, 0) == 1)
         {
