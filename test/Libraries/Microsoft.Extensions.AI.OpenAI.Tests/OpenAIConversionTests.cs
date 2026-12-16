@@ -25,6 +25,74 @@ public class OpenAIConversionTests
         "test_function",
         "A test function for conversion");
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    public void ResponseFormat_RespectsSchemaStrictness(bool responses, bool? strict)
+    {
+        using var schema = JsonDocument.Parse("""
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["summary"],
+              "properties": {
+                "summary": { "type": "string", "minLength": 3, "pattern": "^[A-Z]" },
+                "optionalNote": { "type": "string" }
+              }
+            }
+            """);
+        var format = ChatResponseFormat.ForJsonSchema(schema.RootElement, "Report", "A report");
+        ChatOptions options = new();
+        if (strict.HasValue)
+        {
+            options.AdditionalProperties = new() { ["strict"] = strict.Value };
+        }
+
+        BinaryData serialized;
+        if (responses)
+        {
+            var converted = format.AsOpenAIResponseTextFormat(options);
+            Assert.NotNull(converted);
+            serialized = ((IJsonModel<ResponseTextFormat>)converted).Write(ModelReaderWriterOptions.Json);
+        }
+        else
+        {
+            var converted = format.AsOpenAIChatResponseFormat(options);
+            Assert.NotNull(converted);
+            serialized = ((IJsonModel<OpenAI.Chat.ChatResponseFormat>)converted).Write(ModelReaderWriterOptions.Json);
+        }
+
+        using var wire = JsonDocument.Parse(serialized.ToMemory());
+        JsonElement jsonFormat = responses ? wire.RootElement : wire.RootElement.GetProperty("json_schema");
+        Assert.Equal("Report", jsonFormat.GetProperty("name").GetString());
+        Assert.Equal("A report", jsonFormat.GetProperty("description").GetString());
+        if (strict.HasValue)
+        {
+            Assert.Equal(strict.Value, jsonFormat.GetProperty("strict").GetBoolean());
+        }
+        else
+        {
+            Assert.False(jsonFormat.TryGetProperty("strict", out _));
+        }
+
+        var actualSchema = jsonFormat.GetProperty("schema");
+        if (strict is false)
+        {
+            Assert.True(JsonElement.DeepEquals(schema.RootElement, actualSchema));
+        }
+        else
+        {
+            Assert.Equal(["summary", "optionalNote"], actualSchema.GetProperty("required").EnumerateArray().Select(p => p.GetString()));
+            var summary = actualSchema.GetProperty("properties").GetProperty("summary");
+            Assert.False(summary.TryGetProperty("minLength", out _));
+            Assert.False(summary.TryGetProperty("pattern", out _));
+        }
+    }
+
     [Fact]
     public void AsOpenAIChatResponseFormat_HandlesVariousFormats()
     {

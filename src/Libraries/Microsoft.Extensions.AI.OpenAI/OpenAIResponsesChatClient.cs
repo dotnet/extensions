@@ -1282,7 +1282,10 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         {
             ChatResponseFormatText => ResponseTextFormat.CreateTextFormat(),
 
-            ChatResponseFormatJson jsonFormat when OpenAIClientExtensions.StrictSchemaTransformCache.GetOrCreateTransformedSchema(jsonFormat) is { } jsonSchema =>
+            ChatResponseFormatJson jsonFormat when
+                (OpenAIClientExtensions.HasStrict(options?.AdditionalProperties) is false ?
+                    jsonFormat.Schema :
+                    OpenAIClientExtensions.StrictSchemaTransformCache.GetOrCreateTransformedSchema(jsonFormat)) is { } jsonSchema =>
                 ResponseTextFormat.CreateJsonSchemaFormat(
                     jsonFormat.SchemaName ?? "json_schema",
                     BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(jsonSchema, OpenAIJsonContext.Default.JsonElement)),
