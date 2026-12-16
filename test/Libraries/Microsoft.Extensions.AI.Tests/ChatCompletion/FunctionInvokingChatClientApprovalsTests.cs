@@ -1364,6 +1364,38 @@ public class FunctionInvokingChatClientApprovalsTests
         await InvokeAndAssertStreamingAsync(options, input, downstreamClientOutput, output, expectedDownstreamClientInput);
     }
 
+    [Fact]
+    public async Task ApprovedResponsePreservesUserRequestWhenOnlyTrailingMessageIsEmptyAsync()
+    {
+        var options = new ChatOptions
+        {
+            Tools = [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => "File written", "write_file"))],
+        };
+        var functionCall = new FunctionCallContent("callId1", "write_file");
+
+        List<ChatMessage> input =
+        [
+            new ChatMessage(ChatRole.User, "write the file"),
+            new ChatMessage(ChatRole.Assistant, [new ToolApprovalRequestContent("ficc_callId1", functionCall)]) { MessageId = "resp1" },
+            new ChatMessage(ChatRole.User, [new ToolApprovalResponseContent("ficc_callId1", true, functionCall)]),
+            new ChatMessage(ChatRole.User, []),
+        ];
+
+        List<ChatMessage> expectedDownstreamClientInput =
+        [
+            new ChatMessage(ChatRole.User, "write the file"),
+            new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("callId1", "write_file")]),
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("callId1", result: "File written")]),
+        ];
+
+        List<ChatMessage> downstreamClientOutput = [new ChatMessage(ChatRole.Assistant, "Done.")];
+        List<ChatMessage> output = [.. expectedDownstreamClientInput.Skip(1), .. downstreamClientOutput];
+
+        await InvokeAndAssertAsync(options, input, downstreamClientOutput, output, expectedDownstreamClientInput);
+
+        await InvokeAndAssertStreamingAsync(options, input, downstreamClientOutput, output, expectedDownstreamClientInput);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
