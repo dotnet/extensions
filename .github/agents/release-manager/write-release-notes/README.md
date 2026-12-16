@@ -2,9 +2,15 @@
 
 Draft release notes for a `dotnet/extensions` release. This playbook gathers merged PRs between two tags, maps them to affected packages by examining changed file paths, categorizes entries by area and impact, audits experimental API changes, and produces concise markdown suitable for a GitHub release.
 
-> **User confirmation required: This playbook NEVER publishes a GitHub release without explicit user confirmation.** The user must review and approve the draft before any release is created.
+> **User publishes: This playbook NEVER publishes a GitHub release.** The agent creates and verifies a draft release, then gives the user its URL and step-by-step instructions to review and publish it interactively in the browser. The agent verifies the tag and release state afterward.
 
 Load/present [the canonical workflow/checkpoint](../references/workflow.md). Drafting can proceed while independent release checks are pending, but state those checks and any explicit exceptions.
+
+## When to run
+
+Start drafting as soon as the release scope is chosen and the official build from the release branch is in progress (internal `internal/release/<major>.<minor>` for monthly releases, public `release/<major>.<minor>` for servicing releases). The pinned build source SHA is the notes target. Save the draft to the session `files/` folder as `release-notes-v<version>-draft.md` (never in the repository) and iterate with the user while publication proceeds. Before the tag gate, revalidate the draft against the final published manifest; any scope or source change means updating the notes.
+
+After Stage 5a, hand off the verified GitHub release draft for the human to publish once the official build source SHA is publicly reachable (for monthly releases, as soon as the Stage 6a `merge/<major>.<minor>` branch is pushed and its PR into `release/<major>.<minor>` is open; do not wait for that PR to merge). Verify publication **before** the Stage 5b Source Link check and the Stage 6b merge to `main`. Do not wait for the next-day Stage 5c consumer restore.
 
 ## Context
 
@@ -21,7 +27,7 @@ The release tag targets the **official build source SHA**, equal to every select
 
 ## Execution Guidelines
 
-- **Do not write intermediate files to disk.** Use the **SQL tool** for structured storage and querying (see [references/sql-storage.md](references/sql-storage.md) for schema).
+- **Do not write intermediate files to disk.** Use the **SQL tool** for structured storage and querying (see [references/sql-storage.md](references/sql-storage.md) for schema). The composed draft markdown is the exception: keep it in the session `files/` folder so it survives across the multi-day release.
 - **Do not run linters, formatters, or validators** on the output.
 - **Maximize parallel tool calls.** Fetch multiple PR and issue details in a single response.
 - **Package assignment is file-path-driven.** Determine which packages a PR affects by examining which `src/Libraries/{PackageName}/` paths it touches. See [references/package-areas.md](references/package-areas.md) for the mapping. Use `area-*` labels only as a fallback.
@@ -89,14 +95,14 @@ Build the package version information:
 Compose the release notes following [references/format-template.md](references/format-template.md) and [references/editorial-rules.md](references/editorial-rules.md):
 
 1. **Preamble** — Optionally draft 2–3 sentences summarizing the release theme. Present the preamble options to the user using the `ask_user` tool, offering them the choice of: (a) one of the suggested preambles, (b) writing their own, or (c) skipping the preamble entirely.
-2. **Packages in this release** — use Step 5's verified version presentation; never assert uniform monthly versions when preview/template exceptions exist.
-3. **Breaking Changes** — stable API breaks only (should be very rare). Include migration guidance.
-4. **Experimental API Changes** — from Step 4 results. Group by change type. Omit empty subsections.
-5. **What's Changed** — area-grouped entries from Step 3. Omit empty areas.
-6. **Documentation Updates** — chronological flat list.
-7. **Test Improvements** — chronological flat list.
-8. **Repository Infrastructure Updates** — chronological flat list.
-9. **Acknowledgements** — new contributors, issue reporters, PR reviewers.
+2. **Breaking Changes** — stable API breaks only (should be very rare). Include migration guidance.
+3. **Experimental API Changes** — from Step 4 results. Group by change type. Omit empty subsections.
+4. **What's Changed** — area-grouped entries from Step 3. Omit empty areas.
+5. **Documentation Updates** — chronological flat list.
+6. **Test Improvements** — chronological flat list.
+7. **Repository Infrastructure Updates** — chronological flat list.
+8. **Acknowledgements** — new contributors, issue reporters, PR reviewers.
+9. **Packages in this release** — use Step 5's verified version presentation, and place this section at the bottom, immediately before Full Changelog. Never assert uniform monthly versions when preview/template exceptions exist.
 10. **Full Changelog** — link to the GitHub compare view.
 
 Omit empty sections entirely.
@@ -109,8 +115,8 @@ Present the complete draft to the user:
 2. Summary statistics (number of PRs, packages affected, areas covered)
 3. Any unresolved items (ambiguous PRs, missing package assignments)
 
-After the user has reviewed and approved the draft, present the finalization options using the `ask_user` tool:
-- **Create draft release** — create a GitHub release in draft state with the notes as the body
+After the user has reviewed and approved the draft, keep it saved locally until the tag gate. At the tag gate, present the finalization options using the `ask_user` tool:
+- **Create draft release** — create a GitHub release in draft state with the notes as the body (strip internal `<!-- -->` drafting comments), then hand it to the user to publish in the browser (step 5 below)
 - **Save to private gist** — save the draft notes to a private GitHub gist for later use
 - **Cancel** — discard the draft without creating anything
 
@@ -120,7 +126,7 @@ Before draft creation/update or publication, perform the provenance/tag prefligh
 2. Inspect the expected `v<version>` tag and draft state. An existing tag must resolve to the approved SHA. Never move/delete a published tag without explicit user direction.
 3. If absent, offer **draft without precreating tag** (create the tag on later approved publication) or separately approved tag creation now. Draft approval does not authorize tag publication.
 4. For a draft create/update, explicitly send **both** `tag_name: "v<version>"` and `target_commitish: "<official-build-source-sha>"`, plus the intended draft/body state. A target-only PATCH can change `tag_name` to `untagged-*`. Read back tag_name, target, draft, full body and remote tag existence/absence after every update. Retarget an incorrect **draft** safely before publication and reverify; preserve user edits to its body/preamble.
-5. Obtain separate publication approval for those exact identities/notes and the pending tag. Validate the resulting tag SHA/release state afterward. Deferred/waived validation remains visible; do not claim full release validation.
+5. **The user publishes interactively in the browser; the agent never publishes.** After the draft read-back passes, give the user its `html_url` and these instructions: open it and choose **Edit**; confirm `v<version>` is the verified existing tag or, if absent, is shown as a new tag created on publish; confirm the target is the official build source SHA (not a branch); confirm the title and rendered body; leave **Set as a pre-release** unchecked; set **Set as the latest release** as appropriate (checked for the newest release line, unchecked for an older-line servicing release); do not click **Generate release notes** or edit the body unless intentionally revising it; then click **Publish release**. After the user reports publication, verify the remote tag resolves to the official build source SHA (peel an annotated tag), and that the release has `draft=false`, the expected latest/prerelease state and the approved body. Deferred/waived validation remains visible; do not claim full release validation.
 
 ## Edge Cases
 

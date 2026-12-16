@@ -2,7 +2,7 @@
 
 Prepares a `dotnet/extensions` release for publication. This playbook supports **two preparation tracks**:
 
-- **Monthly release** -- prepare a public branch (`release/<major>.<minor>`) for the internal release flow on `internal/release/<major>.<minor>`.
+- **Monthly release** -- prepare an unprotected `stage-release-<major>.<minor>` branch, based on the approved public `main` baseline SHA, for the internal release flow on `internal/release/<major>.<minor>`. The protected public `release/<major>.<minor>` branch is created later, at that baseline, once the release is ready (validate-release Stage 6).
 - **Servicing release** -- prepare directly on `release/<major>.<minor>` by selecting backports from `main` and bumping patch version.
 
 ## Choose the preparation track first
@@ -31,11 +31,11 @@ Every stage gets its own commit, and every sub-stage gets its own commit. Never 
 
 Commits this playbook creates land in public dotnet/extensions history -- they flow out later through the non-squash internal-to-public merge (validate-release, Stage 6). Keep the `Co-authored-by: Copilot` trailer on those commits but omit the `Copilot-Session` trailer.
 
-## Stage 0 - Capture and cut the public baseline (monthly release)
+## Stage 0 - Capture the public baseline (monthly release)
 
-Before internal preparation, confirm the intended month and product version, select the original public `main` commit that will ship, and record its full SHA and public remote URL. Do not later snap `release/<major>.<minor>` from a newer `main` containing unshipped changes.
+Before internal preparation, confirm the intended month and product version, select the original public `main` commit that will ship, and record its full SHA and public remote URL. Obtain explicit approval of that SHA as the release baseline. Do not later substitute a newer `main` containing unshipped changes.
 
-Obtain explicit approval to create public `release/<major>.<minor>` at that SHA. If it already exists, verify its identity/history rather than resetting it. Protected branch creation normally requires the human's account elevation/JIT; explain this before the handoff. Provide an exact owning-worktree/SHA/destination command for a normal authorized push. Effective GitHub credentials can still be rejected after authorization: hand elevation/push back to the human concisely, then verify the remote ref. Never change protection rules, force-push, or escalate/bypass permissions. Do not proceed as if the branch exists until verified. Base internal staging on this captured baseline, not an independently selected HEAD.
+Do **not** create the protected public `release/<major>.<minor>` branch in Stage 0. Do all release preparation on the unprotected `stage-release-<major>.<minor>` branch, created locally from the captured baseline SHA (not an independently selected HEAD). Create the protected public branch in Stage 6a at the same approved baseline SHA used for `internal/release/<major>.<minor>`, so the public PR into it carries exactly the internal release branch's commits plus the public-only cleanup. If `release/<major>.<minor>` or `stage-release-<major>.<minor>` already exists, verify its identity/history rather than resetting it.
 
 ## Stage 1a - Prepare Internal Branch (monthly release)
 
@@ -49,7 +49,7 @@ Inspect `MajorVersion`, `MinorVersion`, `PatchVersion` in `eng/Versions.props`, 
 
 ## Stage 2 - Update Dependencies (monthly release)
 
-Update the branch's product dependencies to the pending .NET 9, .NET 8, .NET 10, and .NET 11 servicing releases using `darc update-dependencies`. The BAR build IDs come from the release.dot.net Release Tracker, which is behind Microsoft auth and unreachable by the agent, so the user supplies them (pasted `ReleaseManifest.json` or a downloaded copy). This stage has four sub-stages, each its own commit: .NET 9, then .NET 8, then .NET 10, then .NET 11.
+Update the branch's product dependencies to the pending servicing releases of the **supported** .NET versions only (currently .NET 10 and .NET 11) using `darc update-dependencies`. Out-of-support versions (currently .NET 8 and .NET 9) keep their TFMs but their dependencies stay frozen; see the out-of-support rule in the agent's operating rules. The user can paste the BAR build ID(s) for each supported line directly from the release.dot.net Release Tracker. A pasted or downloaded `ReleaseManifest.json` is optional; it is another way to supply the IDs. Each sub-stage is its own commit: the canonical line (.NET 10) first, then each overlay (.NET 11). The first monthly release after a canonical version leaves support also has a one-time re-homing sub-stage; see the reference.
 
 Read and follow [references/stage-2-update-dependencies.md](references/stage-2-update-dependencies.md).
 
@@ -64,4 +64,4 @@ That flow covers commit selection from `main`, patch-version bumping, servicing 
 ## Next
 
 - Monthly release: once Stages 1-2 are committed and reviewed, continue with **publish-release** (land, publish, promote) and **validate-release** (verify symbols, reconcile branches).
-- Servicing release: once the servicing prep PR merges into `release/<major>.<minor>`, continue with **publish-release** (mirror + official build + publish selected scope), then **validate-release** and **write-release-notes**.
+- Servicing release: once the servicing prep PR merges into `release/<major>.<minor>`, continue with **publish-release** (mirror + official build + publish selected scope), start the **write-release-notes** draft while the matching official build is in progress, then **validate-release** (human GitHub release publication follows 5a, before 5b).
