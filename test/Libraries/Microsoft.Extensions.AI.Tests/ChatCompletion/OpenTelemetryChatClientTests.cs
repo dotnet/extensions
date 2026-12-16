@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -732,6 +733,264 @@ public class OpenTelemetryChatClientTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task NullContentEntries_AreSkipped(bool streaming)
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = async (messages, options, cancellationToken) =>
+            {
+                await Task.Yield();
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [
+                    null!,
+                    new TextContent("valid output"),
+                ]));
+            },
+            GetStreamingResponseAsyncCallback = CallbackAsync,
+        };
+
+        async static IAsyncEnumerable<ChatResponseUpdate> CallbackAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            yield return new() { Contents = [null!, new TextContent("valid output")] };
+        }
+
+        using var chatClient = innerClient
+            .AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance =>
+            {
+                instance.EnableSensitiveData = true;
+                instance.JsonSerializerOptions = TestJsonSerializerContext.Default.Options;
+            })
+            .Build();
+
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User,
+            [
+                null!,
+                new TextContent("valid input"),
+            ]),
+        ];
+
+        if (streaming)
+        {
+            await foreach (var update in chatClient.GetStreamingResponseAsync(messages))
+            {
+                await Task.Yield();
+            }
+        }
+        else
+        {
+            var response = await chatClient.GetResponseAsync(messages);
+            Assert.NotNull(response);
+        }
+
+        var activity = Assert.Single(activities);
+        Assert.NotNull(activity);
+
+        var inputMessages = activity.Tags.First(kvp => kvp.Key == "gen_ai.input.messages").Value;
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "type": "text",
+                    "content": "valid input"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(inputMessages));
+
+        var outputMessages = activity.Tags.First(kvp => kvp.Key == "gen_ai.output.messages").Value;
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "assistant",
+                "parts": [
+                  {
+                    "type": "text",
+                    "content": "valid output"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(outputMessages));
+    }
+
+    [Fact]
+    public async Task EmptyTextReasoningContent_SerializedAsReasoningPartWithoutProtectedData()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = async (messages, options, cancellationToken) =>
+            {
+                await Task.Yield();
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [
+                    new TextReasoningContent("") { ProtectedData = "ENCRYPTED-REASONING-BLOB" },
+                    new TextContent("Hello!"),
+                ]));
+            },
+        };
+
+        using var chatClient = innerClient
+            .AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance =>
+            {
+                instance.EnableSensitiveData = true;
+                instance.JsonSerializerOptions = TestJsonSerializerContext.Default.Options;
+            })
+            .Build();
+
+        var response = await chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "Hi")]);
+        Assert.NotNull(response);
+
+        var activity = Assert.Single(activities);
+        Assert.NotNull(activity);
+
+        var outputMessages = activity.Tags.First(kvp => kvp.Key == "gen_ai.output.messages").Value;
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "assistant",
+                "parts": [
+                  {
+                    "type": "reasoning",
+                    "content": ""
+                  },
+                  {
+                    "type": "text",
+                    "content": "Hello!"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(outputMessages));
+    }
+
+    [Theory]
+    [InlineData(null, false, false)]
+    [InlineData("", false, false)]
+    [InlineData(" \t\r\n", false, false)]
+    [InlineData(null, true, false)]
+    [InlineData("", true, false)]
+    [InlineData(" \t\r\n", true, false)]
+    [InlineData("", false, true)]
+    [InlineData("", true, true)]
+    public async Task ContentParts_DoNotSerializeProviderData(string? text, bool streaming, bool useCustomConverter)
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new TextContent(text) { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TextReasoningContent(text)
+            {
+                ProtectedData = "PROTECTED-REASONING",
+                AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" },
+            },
+            new AIContent { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new WebSearchToolCallContent("search-call") { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TestTelemetryContent { DisplayText = "CUSTOM-CONTENT", ProviderData = "PROVIDER-ONLY-DATA" },
+        ];
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))),
+            GetStreamingResponseAsyncCallback = (_, _, _) => StreamResponseAsync(),
+        };
+
+        async IAsyncEnumerable<ChatResponseUpdate> StreamResponseAsync()
+        {
+            await Task.Yield();
+            yield return new(ChatRole.Assistant, contents);
+        }
+
+        var serializerOptions = new JsonSerializerOptions(TestJsonSerializerContext.Default.Options)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        };
+        if (useCustomConverter)
+        {
+            serializerOptions.Converters.Add(new ProviderContentConverter());
+            serializerOptions.Converters.Add(new TestTelemetryContent.Converter());
+        }
+
+        using var chatClient = innerClient.AsBuilder()
+            .UseOpenTelemetry(null, sourceName, configure: instance =>
+            {
+                instance.EnableSensitiveData = true;
+                instance.JsonSerializerOptions = serializerOptions;
+            })
+            .Build();
+
+        ChatMessage[] messages = [new(ChatRole.User, contents)];
+        if (streaming)
+        {
+            await foreach (var update in chatClient.GetStreamingResponseAsync(messages))
+            {
+                await Task.Yield();
+            }
+        }
+        else
+        {
+            await chatClient.GetResponseAsync(messages);
+        }
+
+        var activity = Assert.Single(activities);
+        foreach (string attribute in new[] { "gen_ai.input.messages", "gen_ai.output.messages" })
+        {
+            string telemetry = Assert.IsType<string>(activity.GetTagItem(attribute));
+            Assert.DoesNotContain("PROTECTED-REASONING", telemetry);
+            Assert.DoesNotContain("PROVIDER-ONLY-DATA", telemetry);
+            using var json = JsonDocument.Parse(telemetry);
+            var parts = json.RootElement[0].GetProperty("parts");
+            Assert.Equal(5, parts.GetArrayLength());
+            Assert.Equal("text", parts[0].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[0].GetProperty("content").GetString());
+            Assert.Equal("reasoning", parts[1].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[1].GetProperty("content").GetString());
+            Assert.Equal(typeof(AIContent).FullName, parts[2].GetProperty("type").GetString());
+            Assert.Equal("{}", parts[2].GetProperty("content").GetRawText());
+            Assert.Equal("server_tool_call", parts[3].GetProperty("type").GetString());
+            Assert.Equal("search-call", parts[3].GetProperty("id").GetString());
+            Assert.Equal("web_search", parts[3].GetProperty("name").GetString());
+            Assert.Equal("web_search", parts[3].GetProperty("server_tool_call").GetProperty("type").GetString());
+            Assert.False(parts[3].GetProperty("server_tool_call").TryGetProperty("queries", out _));
+            Assert.Equal(typeof(TestTelemetryContent).FullName, parts[4].GetProperty("type").GetString());
+            Assert.Equal("CUSTOM-CONTENT", parts[4].GetProperty("content").GetProperty(useCustomConverter ? "custom_text" : "display_text").GetString());
+        }
+
+        Assert.Contains("PROVIDER-ONLY-DATA", JsonSerializer.Serialize(contents[2], serializerOptions.GetTypeInfo(typeof(AIContent))));
+        Assert.Contains("PROTECTED-REASONING", JsonSerializer.Serialize(contents[1], serializerOptions.GetTypeInfo(typeof(TextReasoningContent))));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ServerToolCallContentTypes_SerializedCorrectly(bool streaming)
     {
         var sourceName = Guid.NewGuid().ToString();
@@ -754,7 +1013,9 @@ public class OpenTelemetryChatClientTests
                     new ImageGenerationToolCallContent("img-123"),
                     new ImageGenerationToolResultContent("img-123") { Outputs = [new UriContent(new Uri("https://example.com/image.png"), "image/png")] },
                     new McpServerToolCallContent("mcp-call-1", "myTool", "myServer") { Arguments = new Dictionary<string, object?> { ["param1"] = "value1" } },
-                    new McpServerToolResultContent("mcp-call-1") { Outputs = [new TextContent("Tool result")] },
+                    new McpServerToolResultContent("mcp-call-1") { Outputs = [new TextContent("Tool result"), new TextReasoningContent("") { ProtectedData = "PROTECTED-REASONING" }] },
+                    new WebSearchToolCallContent("search-call-1") { Queries = ["weather in Seattle", "dotnet extensions"] },
+                    new WebSearchToolResultContent("search-call-1") { Outputs = [new UriContent(new Uri("https://example.com/result"), "text/html")] },
                 ]));
             },
             GetStreamingResponseAsyncCallback = CallbackAsync,
@@ -779,7 +1040,18 @@ public class OpenTelemetryChatClientTests
                 ]
             };
             yield return new() { Contents = [new McpServerToolCallContent("mcp-call-1", "myTool", "myServer") { Arguments = new Dictionary<string, object?> { ["param1"] = "value1" } }] };
-            yield return new() { Contents = [new McpServerToolResultContent("mcp-call-1") { Outputs = [new TextContent("Tool result")] }] };
+            yield return new()
+            {
+                Contents =
+                [
+                    new McpServerToolResultContent("mcp-call-1")
+                    {
+                        Outputs = [new TextContent("Tool result"), new TextReasoningContent("") { ProtectedData = "PROTECTED-REASONING" }]
+                    }
+                ]
+            };
+            yield return new() { Contents = [new WebSearchToolCallContent("search-call-1") { Queries = ["weather in Seattle", "dotnet extensions"] }] };
+            yield return new() { Contents = [new WebSearchToolResultContent("search-call-1") { Outputs = [new UriContent(new Uri("https://example.com/result"), "text/html")] }] };
         }
 
         using var chatClient = innerClient
@@ -837,8 +1109,8 @@ public class OpenTelemetryChatClientTests
                       "type": "code_interpreter",
                       "output": [
                         {
-                          "$type": "text",
-                          "text": "hello"
+                          "type": "text",
+                          "content": "hello"
                         }
                       ]
                     }
@@ -858,9 +1130,10 @@ public class OpenTelemetryChatClientTests
                       "type": "image_generation",
                       "output": [
                         {
-                          "$type": "uri",
+                          "type": "uri",
                           "uri": "https://example.com/image.png",
-                          "media_type": "image/png"
+                          "mime_type": "image/png",
+                          "modality": "image"
                         }
                       ]
                     }
@@ -884,8 +1157,39 @@ public class OpenTelemetryChatClientTests
                       "type": "mcp",
                       "output": [
                         {
-                          "$type": "text",
-                          "text": "Tool result"
+                          "type": "text",
+                          "content": "Tool result"
+                        },
+                        {
+                          "type": "reasoning",
+                          "content": ""
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call",
+                    "id": "search-call-1",
+                    "name": "web_search",
+                    "server_tool_call": {
+                      "type": "web_search",
+                      "queries": [
+                        "weather in Seattle",
+                        "dotnet extensions"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call_response",
+                    "id": "search-call-1",
+                    "server_tool_call_response": {
+                      "type": "web_search",
+                      "output": [
+                        {
+                          "type": "uri",
+                          "uri": "https://example.com/result",
+                          "mime_type": "text/html",
+                          "modality": "text"
                         }
                       ]
                     }
@@ -1087,6 +1391,15 @@ public class OpenTelemetryChatClientTests
     }
 
     private sealed class NonSerializableAIContent : AIContent;
+
+    private sealed class ProviderContentConverter : JsonConverter<WebSearchToolCallContent>
+    {
+        public override WebSearchToolCallContent? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, WebSearchToolCallContent value, JsonSerializerOptions options) =>
+            writer.WriteStringValue("PROVIDER-ONLY-DATA");
+    }
 
     private static string ReplaceWhitespace(string? input) => Regex.Replace(input ?? "", @"\s+", " ").Trim();
 
