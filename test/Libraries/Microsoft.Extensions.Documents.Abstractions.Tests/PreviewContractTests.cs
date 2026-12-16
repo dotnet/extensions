@@ -117,17 +117,17 @@ public sealed class PreviewContractTests
         UriContent payload = new("urn:payload", "image/png");
         ExtractionDocumentImageElement image = new(payload, text: "OCR 1O0?")
         {
-            AlternativeText = "Figure caption",
+            AlternativeText = "Figure description",
             Source = new("urn:original")
         };
         Assert.Equal("urn:payload", payload.Uri.ToString());
         Assert.Equal("urn:original", image.Source.ToString());
         Assert.Equal("OCR 1O0?", image.Text);
-        Assert.Equal("Figure caption", image.AlternativeText);
+        Assert.Equal("Figure description", image.AlternativeText);
         image.Text = null;
         Assert.Null(image.Text);
         Assert.Same(payload, image.Content);
-        Assert.Equal("Figure caption", image.AlternativeText);
+        Assert.Equal("Figure description", image.AlternativeText);
     }
 
     private sealed class CustomElement() : ExtractionDocumentElement(null);
