@@ -499,13 +499,17 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
     /// <summary>Serializes a single message to OTel format (as an array with one element).</summary>
     private static string SerializeMessage(RealtimeOtelMessage message)
     {
-        return JsonSerializer.Serialize(new[] { message }, OtelContext.Default.IEnumerableRealtimeOtelMessage);
+        return JsonSerializer.Serialize(
+            new[] { message },
+            OtelMessageSerializer.DefaultOptions.GetTypeInfo(typeof(IEnumerable<RealtimeOtelMessage>)));
     }
 
     /// <summary>Serializes content items to OTel format.</summary>
     private static string SerializeMessages(IEnumerable<RealtimeOtelMessage> messages)
     {
-        return JsonSerializer.Serialize(messages, OtelContext.Default.IEnumerableRealtimeOtelMessage);
+        return JsonSerializer.Serialize(
+            messages,
+            OtelMessageSerializer.DefaultOptions.GetTypeInfo(typeof(IEnumerable<RealtimeOtelMessage>)));
     }
 
     /// <summary>Extracts content from an AIContent list and converts to OTel format.</summary>
