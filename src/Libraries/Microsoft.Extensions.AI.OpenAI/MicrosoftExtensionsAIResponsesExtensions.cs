@@ -112,7 +112,7 @@ public static class MicrosoftExtensionsAIResponsesExtensions
             result.Instructions.Add(ResponseItem.CreateDeveloperMessageItem(options.Instructions));
         }
 
-        foreach (var responseItem in OpenAIResponsesChatClient.ToOpenAIResponseItems(response.Messages, options))
+        foreach (var responseItem in OpenAIResponsesChatClient.ToOpenAIResponseItems(response.Messages, options, forInput: false))
         {
             result.OutputItems.Add(responseItem);
         }
