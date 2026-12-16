@@ -181,27 +181,19 @@ public class TimerTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Change_WhenDisposedByAnotherThread_ReturnsFalseAndNeverFires(bool active)
+    public void Change_WhenDisposedBeforeItTakesTheLock_ReturnsFalseAndNeverFires(bool active)
     {
         var counter = 0;
-        var result = true;
         var dueTime = TimeSpan.FromSeconds(1);
         var timeProvider = new FakeTimeProvider();
-        var timer = timeProvider.CreateTimer(_ => counter++, null, active ? dueTime : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        var thread = new Thread(() => result = timer.Change(dueTime, Timeout.InfiniteTimeSpan));
+        var timer = (Timer)timeProvider.CreateTimer(_ => counter++, null, active ? dueTime : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
-        lock (timeProvider.Waiters)
-        {
-            // Change has to wait for the lock, by which time it has seen a timer that isn't disposed yet
-            thread.Start();
-            Assert.False(thread.Join(TimeSpan.FromMilliseconds(200)));
-            timer.Dispose();
-        }
+        // what another thread's Dispose does when it gets in after Change has seen a timer that isn't disposed yet
+        timer.Changing += (_, _) => timer.Dispose();
 
-        thread.Join();
+        Assert.False(timer.Change(dueTime, Timeout.InfiniteTimeSpan));
+
         timeProvider.Advance(dueTime);
-
-        Assert.False(result);
         Assert.Equal(0, counter);
         Assert.Empty(timeProvider.Waiters);
     }

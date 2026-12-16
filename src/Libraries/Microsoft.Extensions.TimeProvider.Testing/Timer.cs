@@ -27,6 +27,8 @@ internal sealed class Timer : ITimer
         _state = state;
     }
 
+    internal event EventHandler? Changing;
+
     public bool Change(TimeSpan dueTime, TimeSpan period)
     {
         var dueTimeMs = (long)dueTime.TotalMilliseconds;
@@ -43,6 +45,8 @@ internal sealed class Timer : ITimer
             // timer has been disposed
             return false;
         }
+
+        Changing?.Invoke(this, EventArgs.Empty);
 
         // the same lock as the waiter list, so Dispose on another thread happens either before or after all of this
         lock (timeProvider.Waiters)
