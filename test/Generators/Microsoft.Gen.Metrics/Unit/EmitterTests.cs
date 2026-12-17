@@ -234,6 +234,8 @@ public class EmitterTests
     [InlineData((int)InstrumentKind.HistogramT, "CreateHistogram")]
     [InlineData((int)InstrumentKind.Gauge, "CreateGauge")]
     [InlineData((int)InstrumentKind.GaugeT, "CreateGauge")]
+    [InlineData((int)InstrumentKind.UpDownCounter, "CreateUpDownCounter")]
+    [InlineData((int)InstrumentKind.UpDownCounterT, "CreateUpDownCounter")]
     public void EmitFactory_WithDescription_PassesDescriptionForAllInstrumentKinds(int instrumentKind, string createMethodName)
     {
         var result = EmitFactory((InstrumentKind)instrumentKind, unit: null, description: "Some description.");
@@ -283,6 +285,57 @@ public class EmitterTests
         Assert.Contains("_meter.CreateGauge<long>(@\"MyGauge\", null, \"Gauge description.\");", factory);
         Assert.Contains("_meter.CreateGauge<double>(@\"MyGenericGauge\", @\"By\", \"Generic gauge description.\");", factory);
         Assert.Contains("_meter.CreateGauge<long>(@\"MyStrongTypeGauge\", null, \"Strongly-typed gauge description.\");", factory);
+    }
+
+    [Fact]
+    public async Task Generator_UpDownCounterWithDescription_PassesDescriptionToInstrument()
+    {
+        var source = @"
+            namespace Test
+            {
+                using System.Diagnostics.Metrics;
+                using Microsoft.Extensions.Diagnostics.Metrics;
+
+                public class UpDownCounterTags
+                {
+                    public string? Region { get; set; }
+                }
+
+                public static partial class UpDownCounterMetrics
+                {
+                    [UpDownCounter(""region"", Description = ""Up-down counter description."")]
+                    public static partial MyUpDownCounter CreateUpDownCounter(Meter meter);
+
+                    [UpDownCounter<double>(Unit = ""By"", Description = ""Generic up-down counter description."")]
+                    public static partial MyGenericUpDownCounter CreateGenericUpDownCounter(Meter meter);
+
+                    [UpDownCounter(typeof(UpDownCounterTags), Description = ""Strongly-typed up-down counter description."")]
+                    public static partial MyStrongTypeUpDownCounter CreateStrongTypeUpDownCounter(Meter meter);
+                }
+            }";
+
+        var (d, r) = await RoslynTestUtils.RunGenerator(
+            new MetricsGenerator(),
+            new[]
+            {
+                Assembly.GetAssembly(typeof(Meter))!,
+                Assembly.GetAssembly(typeof(UpDownCounterAttribute))!,
+            },
+            new[] { source });
+
+        Assert.Empty(d);
+
+        var factory = r.First(x => x.HintName == "Factory.g.cs").SourceText.ToString();
+        Assert.Contains("_meter.CreateUpDownCounter<long>(@\"MyUpDownCounter\", null, \"Up-down counter description.\");", factory);
+        Assert.Contains("_meter.CreateUpDownCounter<double>(@\"MyGenericUpDownCounter\", @\"By\", \"Generic up-down counter description.\");", factory);
+        Assert.Contains("_meter.CreateUpDownCounter<long>(@\"MyStrongTypeUpDownCounter\", null, \"Strongly-typed up-down counter description.\");", factory);
+
+        var metrics = r.First(x => x.HintName == "Metrics.g.cs").SourceText.ToString();
+        Assert.Contains("global::System.Diagnostics.Metrics.UpDownCounter<long> _upDownCounter;", metrics);
+        Assert.Contains("global::System.Diagnostics.Metrics.UpDownCounter<double> _upDownCounter;", metrics);
+        Assert.Contains("public void Add(long value", metrics);
+        Assert.Contains("public void Add(double value", metrics);
+        Assert.Contains("_upDownCounter.Add(value", metrics);
     }
 
     private static string EmitFactory(InstrumentKind instrumentKind, string? unit, string? description)

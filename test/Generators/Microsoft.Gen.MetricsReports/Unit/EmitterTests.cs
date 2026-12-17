@@ -46,6 +46,17 @@ public class EmitterTests
                         Kind = InstrumentKind.Gauge,
                         Dimensions = [],
                         DimensionsDescriptions = []
+                    },
+                    new ReportedMetricMethod
+                    {
+                        MetricName = "ActiveRequests",
+                        Summary = "Active requests summary.",
+                        Kind = InstrumentKind.UpDownCounter,
+                        Dimensions = ["Region"],
+                        DimensionsDescriptions = new Dictionary<string, string>
+                        {
+                            { "Region", "Region for request." }
+                        }
                     }
                 }
             },
@@ -154,6 +165,14 @@ public class EmitterTests
             newLine + "    {" +
             newLine + "     \"MetricName\": \"MemoryUsage\"," +
             newLine + "     \"InstrumentName\": \"Gauge\"" +
+            newLine + "    }," +
+            newLine + "    {" +
+            newLine + "     \"MetricName\": \"ActiveRequests\"," +
+            newLine + "     \"MetricDescription\": \"Active requests summary.\"," +
+            newLine + "     \"InstrumentName\": \"UpDownCounter\"," +
+            newLine + "     \"Dimensions\": {" +
+            newLine + "      \"Region\": \"Region for request.\"" +
+            newLine + "      }" +
             newLine + "    }" +
             newLine + "  ]" +
             newLine + " }," +

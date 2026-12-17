@@ -245,6 +245,84 @@ public class MetricAttributeTests
     }
 
     [Fact]
+    public void TestUpDownCounterAttribute()
+    {
+        var attribute = new UpDownCounterAttribute("d1", "d2", "d3");
+        Assert.NotNull(attribute);
+        Assert.Null(attribute.Name);
+        Assert.Null(attribute.Type);
+        Assert.Null(attribute.Unit);
+        Assert.Null(attribute.Description);
+        Assert.Equal(new[] { "d1", "d2", "d3" }, attribute.TagNames);
+
+        attribute.Name = MyMetric;
+        Assert.Equal(MyMetric, attribute.Name);
+        attribute.Unit = "items";
+        Assert.Equal("items", attribute.Unit);
+        attribute.Description = MyDescription;
+        Assert.Equal(MyDescription, attribute.Description);
+    }
+
+    [Fact]
+    public void TestUpDownCounterAttributeT()
+    {
+        var attribute = new UpDownCounterAttribute<int>("d1", "d2", "d3");
+        Assert.NotNull(attribute);
+        Assert.Null(attribute.Name);
+        Assert.Null(attribute.Type);
+        Assert.Null(attribute.Unit);
+        Assert.Null(attribute.Description);
+        Assert.Equal(new[] { "d1", "d2", "d3" }, attribute.TagNames);
+
+        attribute.Name = MyMetric;
+        Assert.Equal(MyMetric, attribute.Name);
+        attribute.Unit = "items";
+        Assert.Equal("items", attribute.Unit);
+        attribute.Description = MyDescription;
+        Assert.Equal(MyDescription, attribute.Description);
+    }
+
+    [Fact]
+    public void TestStrongTypeUpDownCounterAttribute()
+    {
+        var attribute = new UpDownCounterAttribute(typeof(TagNameTest));
+
+        Assert.NotNull(attribute);
+        Assert.Null(attribute.Name);
+        Assert.Null(attribute.TagNames);
+        Assert.Null(attribute.Unit);
+        Assert.Null(attribute.Description);
+        Assert.Equal(typeof(TagNameTest), attribute.Type);
+
+        attribute.Name = MyMetric;
+        Assert.Equal(MyMetric, attribute.Name);
+        attribute.Unit = "items";
+        Assert.Equal("items", attribute.Unit);
+        attribute.Description = MyDescription;
+        Assert.Equal(MyDescription, attribute.Description);
+    }
+
+    [Fact]
+    public void TestStrongTypeUpDownCounterAttributeT()
+    {
+        var attribute = new UpDownCounterAttribute<byte>(typeof(TagNameTest));
+
+        Assert.NotNull(attribute);
+        Assert.Null(attribute.Name);
+        Assert.Null(attribute.TagNames);
+        Assert.Null(attribute.Unit);
+        Assert.Null(attribute.Description);
+        Assert.Equal(typeof(TagNameTest), attribute.Type);
+
+        attribute.Name = MyMetric;
+        Assert.Equal(MyMetric, attribute.Name);
+        attribute.Unit = "items";
+        Assert.Equal("items", attribute.Unit);
+        attribute.Description = MyDescription;
+        Assert.Equal(MyDescription, attribute.Description);
+    }
+
+    [Fact]
     public void TestTagNameAttribute()
     {
         var attribute = new TagNameAttribute("testName");

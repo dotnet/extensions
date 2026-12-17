@@ -22,6 +22,8 @@ public class MetricsGenerator : IIncrementalGenerator
         SymbolLoader.HistogramTAttribute.Replace("`1", "<T>"),
         SymbolLoader.GaugeAttribute,
         SymbolLoader.GaugeTAttribute.Replace("`1", "<T>"),
+        SymbolLoader.UpDownCounterAttribute,
+        SymbolLoader.UpDownCounterTAttribute.Replace("`1", "<T>"),
     ];
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
