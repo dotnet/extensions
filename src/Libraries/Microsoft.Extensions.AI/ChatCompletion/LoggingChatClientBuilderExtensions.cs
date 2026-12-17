@@ -38,16 +38,16 @@ public static class LoggingChatClientBuilderExtensions
 
         return builder.Use((innerClient, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingChatClient will end up
             // being an expensive nop, so skip adding it and just return the inner client.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerClient;
             }
 
-            var chatClient = new LoggingChatClient(innerClient, loggerFactory.CreateLogger(typeof(LoggingChatClient)));
+            var chatClient = new LoggingChatClient(innerClient, resolvedLoggerFactory.CreateLogger(typeof(LoggingChatClient)));
             configure?.Invoke(chatClient);
             return chatClient;
         });

@@ -41,16 +41,16 @@ public static class LoggingRealtimeClientBuilderExtensions
 
         return builder.Use((innerClient, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingRealtimeClient will end up
             // being an expensive nop, so skip adding it and just return the inner client.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerClient;
             }
 
-            var logger = loggerFactory.CreateLogger(typeof(LoggingRealtimeClient));
+            var logger = resolvedLoggerFactory.CreateLogger(typeof(LoggingRealtimeClient));
             var client = new LoggingRealtimeClient(innerClient, logger);
             configure?.Invoke(client);
             return client;

@@ -41,16 +41,16 @@ public static class LoggingEmbeddingGeneratorBuilderExtensions
 
         return builder.Use((innerGenerator, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingEmbeddingGenerator will end up
             // being an expensive nop, so skip adding it and just return the inner generator.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerGenerator;
             }
 
-            var generator = new LoggingEmbeddingGenerator<TInput, TEmbedding>(innerGenerator, loggerFactory.CreateLogger(typeof(LoggingEmbeddingGenerator<TInput, TEmbedding>)));
+            var generator = new LoggingEmbeddingGenerator<TInput, TEmbedding>(innerGenerator, resolvedLoggerFactory.CreateLogger(typeof(LoggingEmbeddingGenerator<TInput, TEmbedding>)));
             configure?.Invoke(generator);
             return generator;
         });
