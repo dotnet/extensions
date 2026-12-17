@@ -71,11 +71,16 @@ public class HeaderChunkerTests
         HeaderChunker chunker = new(new(TiktokenTokenizer.CreateForModel("gpt-4")) { MaxTokensPerChunk = 13 });
         IReadOnlyList<IngestionChunk<string>> chunks = await chunker.ProcessAsync(doc).ToListAsync();
 
-        Assert.Equal(2, chunks.Count);
+        // The context is 6 tokens and the separator is 1, so each chunk holds
+        // at most 6 more tokens of content. The old 2-chunk split was 14 true
+        // tokens per chunk: the separator was not counted (#8007).
+        Assert.Equal(3, chunks.Count);
         Assert.Equal("Header A Header B Header C", chunks[0].Context);
-        Assert.Equal($"Header A Header B Header C\nThis is a very long text.", chunks[0].Content, ignoreLineEndingDifferences: true);
+        Assert.Equal($"Header A Header B Header C\nThis is a very long text", chunks[0].Content, ignoreLineEndingDifferences: true);
         Assert.Equal("Header A Header B Header C", chunks[1].Context);
-        Assert.Equal($"Header A Header B Header C\n It's expressed with plenty of tokens", chunks[1].Content, ignoreLineEndingDifferences: true);
+        Assert.Equal($"Header A Header B Header C\n. It's expressed with plenty", chunks[1].Content, ignoreLineEndingDifferences: true);
+        Assert.Equal("Header A Header B Header C", chunks[2].Context);
+        Assert.Equal($"Header A Header B Header C\n of tokens", chunks[2].Content, ignoreLineEndingDifferences: true);
     }
 
     [Fact]
@@ -268,6 +273,32 @@ public class HeaderChunkerTests
 
             return cells;
         }
+    }
+
+    [Fact]
+    public async Task ChunksNeverExceedMaxTokensPerChunk()
+    {
+        // #8007: ElementsChunker counted each element's tokens but not the
+        // newlines it inserts between them, so a chunk holding many short
+        // elements came out over the limit by one token per element.
+        Tokenizer tokenizer = TiktokenTokenizer.CreateForModel("gpt-4");
+        const int MaxTokensPerChunk = 20;
+
+        IngestionDocument doc = new("manyShortParagraphs");
+        IngestionDocumentSection section = new();
+        section.Elements.Add(new IngestionDocumentHeader("H") { Level = 1 });
+        for (int i = 0; i < 40; i++)
+        {
+            section.Elements.Add(new IngestionDocumentParagraph("aa"));
+        }
+
+        doc.Sections.Add(section);
+
+        HeaderChunker chunker = new(new(tokenizer) { MaxTokensPerChunk = MaxTokensPerChunk });
+        IReadOnlyList<IngestionChunk<string>> chunks = await chunker.ProcessAsync(doc).ToListAsync();
+
+        Assert.True(chunks.Count > 1, "The document must split into several chunks for this test to say anything.");
+        Assert.All(chunks, chunk => Assert.InRange(tokenizer.CountTokens(chunk.Content), 1, MaxTokensPerChunk));
     }
 
     // We need plenty of more tests here, especially for edge cases:
