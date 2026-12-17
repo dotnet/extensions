@@ -131,6 +131,7 @@ internal sealed partial class ServiceEndpointWatcher(
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var cancellationToken = _disposalCancellation.Token;
         Exception? error = null;
+        bool isDisposalCancellation = false;
         ServiceEndpointSource? newEndpoints = null;
         CacheStatus newCacheState;
         try
@@ -194,7 +195,16 @@ internal sealed partial class ServiceEndpointWatcher(
         {
             error = exception;
             newCacheState = CacheStatus.Invalid;
-            SchedulePollingTimer();
+
+            // Cancellation caused by disposing the watcher is expected, not a
+            // resolution failure: don't reschedule the polling timer for it.
+            // (The error log is skipped below; the exception is still
+            // rethrown so that waiters observe the cancellation.)
+            isDisposalCancellation = exception is OperationCanceledException && _disposalCancellation.IsCancellationRequested;
+            if (!isDisposalCancellation)
+            {
+                SchedulePollingTimer();
+            }
         }
 
         // If there was an error, the cache must be invalid.
@@ -234,7 +244,15 @@ internal sealed partial class ServiceEndpointWatcher(
 
         if (error is not null)
         {
-            Log.ResolutionFailed(_logger, error, ServiceName);
+            if (isDisposalCancellation)
+            {
+                Log.ResolutionCancelled(_logger, ServiceName);
+            }
+            else
+            {
+                Log.ResolutionFailed(_logger, error, ServiceName);
+            }
+
             ExceptionDispatchInfo.Throw(error);
         }
         else if (newEndpoints is not null)
