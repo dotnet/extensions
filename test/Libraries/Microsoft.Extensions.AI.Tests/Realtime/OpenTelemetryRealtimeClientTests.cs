@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -130,7 +131,7 @@ public class OpenTelemetryRealtimeClientTests
 
         // Response attributes
         Assert.Equal("resp_12345", activity.GetTagItem("gen_ai.response.id"));
-        Assert.Equal("""["completed"]""", activity.GetTagItem("gen_ai.response.finish_reasons"));
+        Assert.Equal(new[] { "completed" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.response.finish_reasons")));
         Assert.Equal(15, activity.GetTagItem("gen_ai.usage.input_tokens"));
         Assert.Equal(25, activity.GetTagItem("gen_ai.usage.output_tokens"));
         Assert.Equal(3, activity.GetTagItem("gen_ai.usage.cache_read.input_tokens"));
@@ -525,6 +526,342 @@ public class OpenTelemetryRealtimeClientTests
     }
 
     [Fact]
+    public async Task ServerToolCallContentTypes_SerializedCorrectly()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new TextContent("Processing with tools..."),
+            new CodeInterpreterToolCallContent("ci-call-1") { Inputs = [new TextContent("print('hello')")] },
+            new CodeInterpreterToolResultContent("ci-call-1") { Outputs = [new TextContent("hello")] },
+            new ImageGenerationToolCallContent("img-123"),
+            new ImageGenerationToolResultContent("img-123") { Outputs = [new UriContent(new Uri("https://example.com/image.png"), "image/png")] },
+            new McpServerToolCallContent("mcp-call-1", "myTool", "myServer") { Arguments = new Dictionary<string, object?> { ["param1"] = "value1" } },
+            new McpServerToolResultContent("mcp-call-1")
+            {
+                Outputs = new List<AIContent>
+                {
+                    new TextContent("Tool result"),
+                    new TextReasoningContent("") { ProtectedData = "PROTECTED-REASONING" },
+                    new UriContent(new Uri("results/tool.html", UriKind.Relative), "text/html"),
+                },
+            },
+            new WebSearchToolCallContent("search-call-1") { Queries = ["weather in Seattle"] },
+            new WebSearchToolResultContent("search-call-1") { Outputs = [new UriContent(new Uri("https://example.com/result"), "text/html")] },
+        ];
+
+        await using var innerSession = new TestRealtimeClientSession
+        {
+            Options = new RealtimeSessionOptions { Model = "test-model" },
+            GetServiceCallback = (serviceType, _) =>
+                serviceType == typeof(ChatClientMetadata) ? new ChatClientMetadata("test-provider") : null,
+            GetStreamingResponseAsyncCallback = (cancellationToken) => CallbackAsync(contents, cancellationToken),
+        };
+
+        async static IAsyncEnumerable<RealtimeServerMessage> CallbackAsync(List<AIContent> contents, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            _ = cancellationToken;
+
+            yield return new ResponseOutputItemRealtimeServerMessage(RealtimeServerMessageType.ResponseOutputItemDone)
+            {
+                Item = new RealtimeConversationItem(contents, role: ChatRole.Assistant),
+            };
+
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+        }
+
+        using var innerClient = new TestRealtimeClient(innerSession);
+        using var client = new OpenTelemetryRealtimeClient(innerClient, sourceName: sourceName);
+        client.EnableSensitiveData = true;
+        await using var session = await client.CreateSessionAsync();
+
+        await session.SendAsync(new CreateConversationItemRealtimeClientMessage(new RealtimeConversationItem(contents, role: ChatRole.Assistant)));
+
+        await foreach (var response in session.GetStreamingResponseAsync())
+        {
+            // Consume
+        }
+
+        Assert.Equal(2, activities.Count);
+
+        string expectedMessages = ReplaceWhitespace("""
+            [
+              {
+                "role": "assistant",
+                "parts": [
+                  {
+                    "type": "text",
+                    "content": "Processing with tools..."
+                  },
+                  {
+                    "type": "server_tool_call",
+                    "id": "ci-call-1",
+                    "name": "code_interpreter",
+                    "server_tool_call": {
+                      "type": "code_interpreter",
+                      "code": "print('hello')"
+                    }
+                  },
+                  {
+                    "type": "server_tool_call_response",
+                    "id": "ci-call-1",
+                    "server_tool_call_response": {
+                      "type": "code_interpreter",
+                      "output": [
+                        {
+                          "type": "text",
+                          "content": "hello"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call",
+                    "id": "img-123",
+                    "name": "image_generation",
+                    "server_tool_call": {
+                      "type": "image_generation"
+                    }
+                  },
+                  {
+                    "type": "server_tool_call_response",
+                    "id": "img-123",
+                    "server_tool_call_response": {
+                      "type": "image_generation",
+                      "output": [
+                        {
+                          "type": "uri",
+                          "uri": "https://example.com/image.png",
+                          "mime_type": "image/png",
+                          "modality": "image"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call",
+                    "id": "mcp-call-1",
+                    "name": "myTool",
+                    "server_tool_call": {
+                      "type": "mcp",
+                      "server_name": "myServer",
+                      "arguments": {
+                        "param1": "value1"
+                      }
+                    }
+                  },
+                  {
+                    "type": "server_tool_call_response",
+                    "id": "mcp-call-1",
+                    "server_tool_call_response": {
+                      "type": "mcp",
+                      "output": [
+                        {
+                          "type": "text",
+                          "content": "Tool result"
+                        },
+                        {
+                          "type": "reasoning",
+                          "content": ""
+                        },
+                        {
+                          "type": "uri",
+                          "uri": "results/tool.html",
+                          "mime_type": "text/html",
+                          "modality": "text"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call",
+                    "id": "search-call-1",
+                    "name": "web_search",
+                    "server_tool_call": {
+                      "type": "web_search",
+                      "queries": [
+                        "weather in Seattle"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "server_tool_call_response",
+                    "id": "search-call-1",
+                    "server_tool_call_response": {
+                      "type": "web_search",
+                      "output": [
+                        {
+                          "type": "uri",
+                          "uri": "https://example.com/result",
+                          "mime_type": "text/html",
+                          "modality": "text"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+            """);
+
+        var inputMessages = activities[0].GetTagItem("gen_ai.input.messages")?.ToString();
+        Assert.NotNull(inputMessages);
+        Assert.Equal(expectedMessages, ReplaceWhitespace(inputMessages));
+        Assert.DoesNotContain("PROTECTED-REASONING", inputMessages);
+
+        var outputMessages = activities[1].GetTagItem("gen_ai.output.messages")?.ToString();
+        Assert.NotNull(outputMessages);
+        Assert.Equal(expectedMessages, ReplaceWhitespace(outputMessages));
+        Assert.DoesNotContain("PROTECTED-REASONING", outputMessages);
+    }
+
+    [Fact]
+    public async Task McpApprovalRequestWithNumericArgument_SerializedCorrectly()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new ToolApprovalRequestContent("mcp-approval-1", new McpServerToolCallContent("mcp-call-1", "myTool", "myServer")
+            {
+                Arguments = new Dictionary<string, object?> { ["count"] = 1 },
+            }),
+        ];
+
+        await using var innerSession = new TestRealtimeClientSession
+        {
+            Options = new RealtimeSessionOptions { Model = "test-model" },
+            GetServiceCallback = (serviceType, _) =>
+                serviceType == typeof(ChatClientMetadata) ? new ChatClientMetadata("test-provider") : null,
+            GetStreamingResponseAsyncCallback = (cancellationToken) => CallbackAsync(contents, cancellationToken),
+        };
+
+        async static IAsyncEnumerable<RealtimeServerMessage> CallbackAsync(List<AIContent> contents, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            _ = cancellationToken;
+
+            yield return new ResponseOutputItemRealtimeServerMessage(RealtimeServerMessageType.ResponseOutputItemDone)
+            {
+                Item = new RealtimeConversationItem(contents, role: ChatRole.Assistant),
+            };
+
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+        }
+
+        using var innerClient = new TestRealtimeClient(innerSession);
+        using var client = new OpenTelemetryRealtimeClient(innerClient, sourceName: sourceName);
+        client.EnableSensitiveData = true;
+        await using var session = await client.CreateSessionAsync();
+
+        await session.SendAsync(new CreateConversationItemRealtimeClientMessage(new RealtimeConversationItem(contents, role: ChatRole.Assistant)));
+
+        await foreach (var response in session.GetStreamingResponseAsync())
+        {
+            // Consume
+        }
+
+        Assert.Equal(2, activities.Count);
+
+        var inputMessages = activities[0].GetTagItem("gen_ai.input.messages")?.ToString();
+        Assert.NotNull(inputMessages);
+        Assert.Contains("\"count\": 1", inputMessages);
+
+        var outputMessages = activities[1].GetTagItem("gen_ai.output.messages")?.ToString();
+        Assert.NotNull(outputMessages);
+        Assert.Contains("\"count\": 1", outputMessages);
+    }
+
+    [Fact]
+    public async Task NullContentEntries_AreSkipped()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        await using var innerSession = new TestRealtimeClientSession
+        {
+            Options = new RealtimeSessionOptions { Model = "test-model" },
+            GetServiceCallback = (serviceType, _) =>
+                serviceType == typeof(ChatClientMetadata) ? new ChatClientMetadata("test-provider") : null,
+            GetStreamingResponseAsyncCallback = (cancellationToken) => CallbackAsync(cancellationToken),
+        };
+
+        async static IAsyncEnumerable<RealtimeServerMessage> CallbackAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            _ = cancellationToken;
+
+            yield return new ResponseOutputItemRealtimeServerMessage(RealtimeServerMessageType.ResponseOutputItemDone)
+            {
+                Item = new RealtimeConversationItem([null!, new TextContent("valid output")], role: ChatRole.Assistant),
+            };
+
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+        }
+
+        using var innerClient = new TestRealtimeClient(innerSession);
+        using var client = new OpenTelemetryRealtimeClient(innerClient, sourceName: sourceName);
+        client.EnableSensitiveData = true;
+        await using var session = await client.CreateSessionAsync();
+
+        await session.SendAsync(new CreateConversationItemRealtimeClientMessage(
+            new RealtimeConversationItem([null!, new TextContent("valid input")], role: ChatRole.User)));
+
+        await foreach (var response in session.GetStreamingResponseAsync())
+        {
+            // Consume
+        }
+
+        Assert.Equal(2, activities.Count);
+
+        var inputMessages = activities[0].GetTagItem("gen_ai.input.messages")?.ToString();
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "type": "text",
+                    "content": "valid input"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(inputMessages));
+
+        var outputMessages = activities[1].GetTagItem("gen_ai.output.messages")?.ToString();
+        Assert.Equal(ReplaceWhitespace("""
+            [
+              {
+                "role": "assistant",
+                "parts": [
+                  {
+                    "type": "text",
+                    "content": "valid output"
+                  }
+                ]
+              }
+            ]
+            """), ReplaceWhitespace(outputMessages));
+    }
+
+    [Fact]
     public async Task ToolContentNotLoggedWithoutSensitiveData()
     {
         var sourceName = Guid.NewGuid().ToString();
@@ -570,6 +907,115 @@ public class OpenTelemetryRealtimeClientTests
         _ = cancellationToken;
 
         yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" \t\r\n", false)]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData(" \t\r\n", true)]
+    public async Task ContentParts_DoNotSerializeProviderData(string? text, bool useCustomConverter)
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        List<AIContent> contents =
+        [
+            new TextContent(text) { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TextReasoningContent(text)
+            {
+                ProtectedData = "PROTECTED-REASONING",
+                AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" },
+            },
+            new AIContent { AdditionalProperties = new() { ["provider-data"] = "PROVIDER-ONLY-DATA" } },
+            new TestTelemetryContent { DisplayText = "CUSTOM-CONTENT", ProviderData = "PROVIDER-ONLY-DATA" },
+        ];
+
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            contents.Add(new FallbackTelemetryContent());
+        }
+
+        await using var innerSession = new TestRealtimeClientSession
+        {
+            Options = new RealtimeSessionOptions { Model = "test-model" },
+            GetStreamingResponseAsyncCallback = _ => StreamResponseAsync(),
+        };
+
+        async IAsyncEnumerable<RealtimeServerMessage> StreamResponseAsync()
+        {
+            await Task.Yield();
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseCreated)
+            {
+                Items = [new RealtimeConversationItem(contents, role: ChatRole.Assistant)],
+            };
+            yield return new ResponseCreatedRealtimeServerMessage(RealtimeServerMessageType.ResponseDone);
+        }
+
+        var serializerOptions = new JsonSerializerOptions(TestJsonSerializerContext.Default.Options)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        };
+        if (useCustomConverter)
+        {
+            serializerOptions.Converters.Add(new TestTelemetryContent.Converter());
+        }
+
+        using var innerClient = new TestRealtimeClient(innerSession);
+        using var client = new OpenTelemetryRealtimeClient(innerClient, sourceName: sourceName)
+        {
+            EnableSensitiveData = true,
+            JsonSerializerOptions = serializerOptions,
+        };
+        await using var session = await client.CreateSessionAsync();
+
+        await session.SendAsync(new CreateConversationItemRealtimeClientMessage(new RealtimeConversationItem(contents, role: ChatRole.User)));
+        await foreach (var response in session.GetStreamingResponseAsync())
+        {
+            await Task.Yield();
+        }
+
+        Assert.Equal(2, activities.Count);
+        foreach (var (activity, attribute) in new[]
+        {
+            (activities[0], "gen_ai.input.messages"),
+            (activities[1], "gen_ai.output.messages"),
+        })
+        {
+            string telemetry = Assert.IsType<string>(activity.GetTagItem(attribute));
+            Assert.DoesNotContain("PROTECTED-REASONING", telemetry);
+            Assert.DoesNotContain("PROVIDER-ONLY-DATA", telemetry);
+            using var json = JsonDocument.Parse(telemetry);
+            var parts = json.RootElement[0].GetProperty("parts");
+            Assert.Equal(contents.Count, parts.GetArrayLength());
+            Assert.Equal("text", parts[0].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[0].GetProperty("content").GetString());
+            Assert.Equal("reasoning", parts[1].GetProperty("type").GetString());
+            Assert.Equal(text ?? string.Empty, parts[1].GetProperty("content").GetString());
+            Assert.Equal(typeof(AIContent).FullName, parts[2].GetProperty("type").GetString());
+            Assert.Equal("{}", parts[2].GetProperty("content").GetRawText());
+            Assert.Equal(typeof(TestTelemetryContent).FullName, parts[3].GetProperty("type").GetString());
+            Assert.Equal("CUSTOM-CONTENT", parts[3].GetProperty("content").GetProperty(useCustomConverter ? "custom_text" : "display_text").GetString());
+
+            if (JsonSerializer.IsReflectionEnabledByDefault)
+            {
+                var fallbackContent = parts[4].GetProperty("content");
+                Assert.Equal("safe-text", fallbackContent.GetProperty("displayName").GetString());
+                Assert.Equal("Monday", fallbackContent.GetProperty("status").GetString());
+            }
+        }
+    }
+
+    private sealed class FallbackTelemetryContent : AIContent
+    {
+        public string DisplayName { get; } = "safe-text";
+        public DayOfWeek Status { get; } = DayOfWeek.Monday;
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter
@@ -943,8 +1389,15 @@ public class OpenTelemetryRealtimeClientTests
         Assert.Contains("User text message", inputMessages);
     }
 
-    [Fact]
-    public async Task DataContentInClientMessage_LoggedWithModality()
+    [Theory]
+    [InlineData("image/png", "image")]
+    [InlineData("audio/wav", "audio")]
+    [InlineData("video/mp4", "video")]
+    [InlineData("application/pdf", "application")]
+    [InlineData("application/zip", "application")]
+    [InlineData("text/plain", "text")]
+    [InlineData("TEXT/PLAIN; charset=utf-8", "text")]
+    public async Task ContentPartsInClientMessage_LoggedWithModality(string mediaType, string expectedModality)
     {
         var sourceName = Guid.NewGuid().ToString();
         var activities = new List<Activity>();
@@ -966,7 +1419,7 @@ public class OpenTelemetryRealtimeClientTests
         client.EnableSensitiveData = true;
         await using var session = await client.CreateSessionAsync();
 
-        await foreach (var msg in GetClientMessagesWithImageContentAsync())
+        await foreach (var msg in GetClientMessagesWithContentAsync(mediaType))
         {
             await session.SendAsync(msg);
         }
@@ -976,13 +1429,27 @@ public class OpenTelemetryRealtimeClientTests
             // Consume
         }
 
-        // GetClientMessagesWithImageContentAsync yields 2 messages but only 1 has content, so 1 input activity + 1 output = 2 activities
+        // Only the conversation item has content, so 1 input activity + 1 output = 2 activities.
         Assert.Equal(2, activities.Count);
-        var inputMessages = activities[0].GetTagItem("gen_ai.input.messages")?.ToString();
-        Assert.NotNull(inputMessages);
-        Assert.Contains("blob", inputMessages);
-        Assert.Contains("image", inputMessages);
-        Assert.Contains("image/png", inputMessages);
+        using var json = JsonDocument.Parse(Assert.IsType<string>(activities[0].GetTagItem("gen_ai.input.messages")));
+        var parts = json.RootElement[0].GetProperty("parts");
+        Assert.Equal(4, parts.GetArrayLength());
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(expectedModality, parts[i].GetProperty("modality").GetString());
+            Assert.Equal(mediaType, parts[i].GetProperty("mime_type").GetString());
+        }
+
+        Assert.Equal("blob", parts[0].GetProperty("type").GetString());
+        Assert.Equal("AQID", parts[0].GetProperty("content").GetString());
+        Assert.Equal("uri", parts[1].GetProperty("type").GetString());
+        Assert.Equal("https://example.com/content", parts[1].GetProperty("uri").GetString());
+        Assert.Equal("file", parts[2].GetProperty("type").GetString());
+        Assert.Equal("file-123", parts[2].GetProperty("file_id").GetString());
+        Assert.Equal("file", parts[3].GetProperty("type").GetString());
+        Assert.Equal("file-without-media-type", parts[3].GetProperty("file_id").GetString());
+        Assert.Equal(string.Empty, parts[3].GetProperty("modality").GetString());
+        Assert.False(parts[3].TryGetProperty("mime_type", out _));
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter
@@ -1013,12 +1480,18 @@ public class OpenTelemetryRealtimeClientTests
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter
-    private static async IAsyncEnumerable<RealtimeClientMessage> GetClientMessagesWithImageContentAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    private static async IAsyncEnumerable<RealtimeClientMessage> GetClientMessagesWithContentAsync(
+        string mediaType, [EnumeratorCancellation] CancellationToken cancellationToken = default)
 #pragma warning restore IDE0060
     {
         await Task.Yield();
-        var imageData = new DataContent(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, "image/png");
-        var item = new RealtimeConversationItem([imageData], role: ChatRole.User);
+        var item = new RealtimeConversationItem(
+        [
+            new DataContent(new byte[] { 1, 2, 3 }, mediaType),
+            new UriContent(new Uri("https://example.com/content"), mediaType),
+            new HostedFileContent("file-123") { MediaType = mediaType },
+            new HostedFileContent("file-without-media-type"),
+        ], role: ChatRole.User);
         yield return new CreateConversationItemRealtimeClientMessage(item);
         yield return new CreateResponseRealtimeClientMessage();
     }

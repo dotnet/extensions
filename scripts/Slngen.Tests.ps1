@@ -8,7 +8,7 @@ Describe "Slngen.ps1" {
             $Folders,
             $OutSln,
             $Globs,
-            $NoLaunch,
+            $Launch,
             $Exclude,
             $ConsoleOutput,
             $MSBuild) {}
@@ -37,7 +37,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs 'test/TestUtilities/TestUtilities.csproj src/**/*.*sproj test/**/*.*sproj bench/**/*.*sproj int_test/**/*.*sproj') -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -53,7 +53,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs 'test/TestUtilities/TestUtilities.csproj src/**/*.*sproj test/**/*.*sproj bench/**/*.*sproj') -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -69,7 +69,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs 'test/TestUtilities/TestUtilities.csproj src/**/*.*sproj test/**/*.*sproj int_test/**/*.*sproj') -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -85,7 +85,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs $PollyKeywordGlobs) -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -101,7 +101,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs $PollyHttpKeywordsGlobs) -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -117,23 +117,23 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $true -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs $PollyHttpKeywordsGlobs) -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
             }
         }
 
-        It "Runs slngen with keywords Polly, Http and NoLaunch switch on" {
+        It "Runs slngen with keywords Polly, Http and Launch switch on" {
             #Act
-            . $PSScriptRoot/Slngen.ps1 -Keywords "Polly", "Http" -NoLaunch
+            . $PSScriptRoot/Slngen.ps1 -Keywords "Polly", "Http" -Launch
 
             #Assert
             Should -Invoke -CommandName Invoke-SlngenExe -Times 1 -ParameterFilter {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs $PollyHttpKeywordsGlobs) -and
-                $PesterBoundParameters.NoLaunch -eq $true -and
+                $PesterBoundParameters.Launch -eq $true -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -149,7 +149,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq ('"' + (Join-Path -Path (Get-Location) -ChildPath "test.sln") + '"') -and
                 (Compare-Array $PesterBoundParameters.Globs $PollyHttpKeywordsGlobs) -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude $DefaultExcludePath) -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null
@@ -165,7 +165,7 @@ Describe "Slngen.ps1" {
                 $PesterBoundParameters.Folders -eq $false -and
                 $PesterBoundParameters.OutSln -eq $DefaultSlnPath -and
                 (Compare-Array $PesterBoundParameters.Globs 'test/TestUtilities/TestUtilities.csproj src/**/*.*sproj test/**/*.*sproj bench/**/*.*sproj int_test/**/*.*sproj') -and
-                $PesterBoundParameters.NoLaunch -eq $false -and
+                $PesterBoundParameters.Launch -eq $false -and
                 (Compare-Array $PesterBoundParameters.Exclude "--exclude testpath\testpath") -and
                 $PesterBoundParameters.ConsoleOutput -eq $null -and
                 $PesterBoundParameters.MSBuild -eq $null

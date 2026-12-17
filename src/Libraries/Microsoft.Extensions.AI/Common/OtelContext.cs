@@ -33,11 +33,12 @@ namespace Microsoft.Extensions.AI;
 [JsonSerializable(typeof(OtelServerToolCallResponsePart<OtelImageGenerationToolCallResponse>))]
 [JsonSerializable(typeof(OtelServerToolCallPart<OtelMcpToolCall>))]
 [JsonSerializable(typeof(OtelServerToolCallResponsePart<OtelMcpToolCallResponse>))]
+[JsonSerializable(typeof(OtelServerToolCallPart<OtelWebSearchToolCall>))]
+[JsonSerializable(typeof(OtelServerToolCallResponsePart<OtelWebSearchToolCallResponse>))]
 [JsonSerializable(typeof(OtelServerToolCallPart<OtelMcpApprovalRequest>))]
 [JsonSerializable(typeof(OtelServerToolCallResponsePart<OtelMcpApprovalResponse>))]
 
 // Realtime-specific
 [JsonSerializable(typeof(IEnumerable<RealtimeOtelMessage>))]
 [JsonSerializable(typeof(RealtimeOtelMessage))]
-[JsonSerializable(typeof(RealtimeOtelToolCallPart))]
 internal sealed partial class OtelContext : JsonSerializerContext;
