@@ -25,7 +25,8 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
     [Fact]
     public async Task GlobalInvalidateNoTags()
     {
-        using var services = GetDefaultCache(out var cache);
+        var clock = new DistributedCacheTests.FakeTime();
+        using var services = GetDefaultCache(out var cache, svc => svc.AddSingleton<TimeProvider>(clock));
         var value = await cache.GetOrCreateAsync<Guid>("abc", ct => new(Guid.NewGuid()));
 
         // should work immediately as-is
@@ -37,11 +38,35 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
 
         // invalidating everything should force a re-fetch
         await cache.RemoveByTagAsync("*");
+        clock.Add(TimeSpan.FromTicks(1));
         var newValue = await cache.GetOrCreateAsync<Guid>("abc", ct => new(Guid.NewGuid()));
         Assert.NotEqual(value, newValue);
 
         // which should now be repeatable again
         Assert.Equal(newValue, await cache.GetOrCreateAsync<Guid>("abc", ct => new(Guid.NewGuid())));
+    }
+
+    [Theory]
+    [InlineData("tag")]
+    [InlineData("*")]
+    public async Task InvalidationDuringFactoryForcesNextReadToRefetch(string invalidatedTag)
+    {
+        var clock = new DistributedCacheTests.FakeTime();
+        using var services = GetDefaultCache(out var cache, svc => svc.AddSingleton<TimeProvider>(clock));
+
+        var first = await cache.GetOrCreateAsync<int>("key", async cancellationToken =>
+        {
+            clock.Add(TimeSpan.FromTicks(1));
+            await cache.RemoveByTagAsync(invalidatedTag, cancellationToken);
+
+            // Finish after the invalidation so re-stamping the entry would make it look valid.
+            clock.Add(TimeSpan.FromTicks(1));
+            return 1;
+        }, tags: ["tag"]);
+
+        Assert.Equal(1, first);
+        Assert.Equal(2, await cache.GetOrCreateAsync<int>("key", static _ => new(2), tags: ["tag"]));
+        Assert.Equal(2, await cache.GetOrCreateAsync<int>("key", static _ => new(3), tags: ["tag"]));
     }
 
     [Theory]
@@ -51,6 +76,7 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
     [InlineData(true, true)]
     public async Task TagBasedInvalidate(bool withL2, bool withExtraTag)
     {
+        var clock = new DistributedCacheTests.FakeTime();
         using IMemoryCache l1 = new MemoryCache(new MemoryCacheOptions());
         IDistributedCache? l2 = null;
         if (withL2)
@@ -68,13 +94,12 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
             using var services = GetDefaultCache(out var cache, svc =>
             {
                 svc.AddSingleton(l1);
+                svc.AddSingleton<TimeProvider>(clock);
                 if (l2 is not null)
                 {
                     svc.AddSingleton(l2);
                 }
             });
-            var clock = services.GetRequiredService<TimeProvider>();
-
             string key = "mykey";
             string tag = "abc";
             string[] tags = withExtraTag ? [tag, "other"] : [tag];
@@ -98,6 +123,7 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
 
             // invalidating a tag we have should force a re-fetch
             await cache.RemoveByTagAsync(tag);
+            clock.Add(TimeSpan.FromTicks(1));
             var newValue = await cache.GetOrCreateAsync<Guid>(key, ct => new(Guid.NewGuid()), tags: tags);
             log.WriteLine($"Value after invalidating tag {tag}: {newValue} (should not be {value})");
             Assert.NotEqual(value, newValue);
@@ -110,6 +136,7 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
 
             // invalidating everything should force a re-fetch
             await cache.RemoveByTagAsync("*");
+            clock.Add(TimeSpan.FromTicks(1));
             newValue = await cache.GetOrCreateAsync<Guid>(key, ct => new(Guid.NewGuid()), tags: tags);
             log.WriteLine($"Value after invalidating tag *: {newValue} (should not be {value})");
             Assert.NotEqual(value, newValue);
@@ -119,13 +146,6 @@ public class LocalInvalidationTests(ITestOutputHelper log) : IClassFixture<TestE
             log.WriteLine($"And repeating: {tmp} (should be {newValue})");
             Assert.Equal(newValue, tmp);
             lastValue = newValue;
-
-            var now = clock.GetUtcNow().UtcTicks;
-            do
-            {
-                await Task.Delay(10);
-            }
-            while (clock.GetUtcNow().UtcTicks == now);
         }
     }
 }
