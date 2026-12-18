@@ -55,6 +55,15 @@ namespace Microsoft.Extensions.DataIngestion.Chunkers
                     continue;
                 }
 
+                // Separate the element from what is already in the chunk (previous elements or overlap),
+                // the same way ElementsChunker does, so the last word of one block and the first word
+                // of the next don't merge. The separator is part of the content to process, so its
+                // tokens count against _maxTokensPerChunk.
+                if (stringBuilder.Length > 0)
+                {
+                    elementContent = string.Concat(Environment.NewLine, elementContent);
+                }
+
                 int contentToProcessTokenCount = _tokenizer.CountTokens(elementContent!, considerNormalization: false);
                 ReadOnlyMemory<char> contentToProcess = elementContent.AsMemory();
                 while (stringBuilderTokenCount + contentToProcessTokenCount >= _maxTokensPerChunk)
