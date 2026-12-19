@@ -141,6 +141,71 @@ public class MarkdownReaderTests : DocumentReaderConformanceTests
         Assert.Equal("Three", images[2].AlternativeText);
     }
 
+    [Theory]
+    [InlineData("Before ![diagram](https://example.com/a.png) after.", "Before diagram after.")]
+    [InlineData("![diagram](https://example.com/a.png) after.", "diagram after.")]
+    [InlineData("Start ![first](https://example.com/1.png) middle ![second](https://example.com/2.png) end.", "Start first middle second end.")]
+    [InlineData("![first](https://example.com/1.png) ![second](https://example.com/2.png)", "first second")]
+    [InlineData("Before ![](https://example.com/a.png) after.", "Before  after.")]
+    [InlineData("Before ![**bold**](https://example.com/a.png) after.", "Before bold after.")]
+    public async Task PreservesTextAroundImages(string markdownContent, string expectedText)
+    {
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        var paragraph = Assert.IsType<IngestionDocumentParagraph>(Assert.Single(document.EnumerateContent()));
+        Assert.Equal(expectedText, paragraph.Text);
+        Assert.Equal(markdownContent, paragraph.GetMarkdown());
+    }
+
+    [Fact]
+    public async Task PreservesTextAroundImagesInListsAndTables()
+    {
+        string markdownContent = """
+        - Click ![gear](https://example.com/gear.png) to open settings
+
+        | Step |
+        | --- |
+        | Press ![play](https://example.com/play.png) to start |
+        """;
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        var elements = document.EnumerateContent().ToArray();
+        Assert.Contains(elements, element => element is IngestionDocumentParagraph { Text: "Click gear to open settings" });
+        var table = Assert.Single(elements.OfType<IngestionDocumentTable>());
+        Assert.Equal("Press play to start", Assert.IsType<IngestionDocumentParagraph>(table.Cells[1, 0]).Text);
+    }
+
+    [Theory]
+    [InlineData("![logo](https://example.com/a.png)", "logo")]
+    [InlineData("**![logo](https://example.com/a.png)**", "logo")]
+    [InlineData("![](https://example.com/a.png)", null)]
+    public async Task MapsParagraphWithOnlyAnImageToImage(string markdownContent, string? expectedAlternativeText)
+    {
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        var image = Assert.IsType<IngestionDocumentImage>(Assert.Single(document.EnumerateContent()));
+        Assert.Equal(expectedAlternativeText, image.AlternativeText);
+        Assert.Equal(markdownContent, image.GetMarkdown());
+    }
+
+    [Theory]
+    [InlineData("Before ![diagram]({0}) after.", "Before diagram after.")]
+    [InlineData("Before ![]({0}) after.", "Before  after.")]
+    [InlineData("![]({0}) ![]({0})", null)]
+    public async Task EmbeddedImageKeepsContentAndSurroundingText(string format, string? expectedAlternativeText)
+    {
+        byte[] imageBytes = Enumerable.Range(0, 55).Select(i => (byte)i).ToArray();
+        string markdownContent = format.Replace("{0}", $"data:image/png;base64,{Convert.ToBase64String(imageBytes)}");
+
+        IngestionDocument document = await ReadAsync(markdownContent);
+
+        var image = Assert.IsType<IngestionDocumentImage>(Assert.Single(document.EnumerateContent()));
+        Assert.Equal("image/png", image.MediaType);
+        Assert.Equal(imageBytes, image.Content?.ToArray());
+        Assert.Equal(expectedAlternativeText, image.AlternativeText);
+    }
+
     [Fact]
     public async Task SupportsTablesWithImages()
     {
