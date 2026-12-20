@@ -34,7 +34,12 @@ public enum ReasoningEffort
     High,
 
     /// <summary>
-    /// Extra high reasoning effort. Maximum reasoning for the most demanding tasks.
+    /// Extra high reasoning effort for demanding tasks.
     /// </summary>
     ExtraHigh,
+
+    /// <summary>
+    /// Maximum reasoning effort for the most demanding tasks.
+    /// </summary>
+    Max,
 }
