@@ -69,7 +69,7 @@ Param(
   [Parameter(ParameterSetName='VisualStudio')]
   [string[]] $vs = $null,
   [Parameter(ParameterSetName='VisualStudio')]
-  [switch] $noLaunch = $false,
+  [switch] $launch = $false,
 
   [Parameter(ValueFromRemainingArguments=$true)][String[]]$properties
 )
@@ -79,7 +79,7 @@ function Print-Usage() {
   Write-Host "  -testCoverage           Run unit tests and capture code coverage information."
   Write-Host "  -vs <value>             Comma delimited list of keywords to filter the projects in the solution."
   Write-Host "                          Pass '*' to generate a solution with all projects."
-  Write-Host "  -noLaunch               Don't open the generated solution in Visual Studio (only if -vs specified)"
+  Write-Host "  -launch                 Open the generated solution in Visual Studio (only if -vs specified)."
   Write-Host "  -onlyTfms <value>       Semi-colon delimited list of TFMs to build (e.g. 'net8.0;net6.0')"
   Write-Host ""
 }
@@ -90,6 +90,10 @@ if ($help) {
   Print-Usage;
   . $PSScriptRoot/common/build.ps1 -help
   exit 0
+}
+
+if ($launch -and $vs.Count -eq 0) {
+  throw "-launch requires -vs <keywords>."
 }
 
 if ($onlyTfms.Count -gt 0) {
@@ -105,13 +109,13 @@ if ($filter.Count -ne 0) {
 
     Push-Location $PSScriptRoot/../
     if ($filter -eq '*') {
-      ./scripts/Slngen.ps1 -All -OutSln SDK.sln -NoLaunch
+      ./scripts/Slngen.ps1 -All -OutSln SDK.sln
     }
     else {
-      ./scripts/Slngen.ps1 $filter -OutSln SDK.sln -NoLaunch
+      ./scripts/Slngen.ps1 $filter -OutSln SDK.sln
     }
 
-    if ($noLaunch -eq $false) {
+    if ($launch) {
       Write-Host "Launching Visual Studio..."
       Start-Process ./start-vs.cmd
       exit 0;

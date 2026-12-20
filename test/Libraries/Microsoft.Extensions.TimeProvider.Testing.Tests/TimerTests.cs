@@ -178,6 +178,26 @@ public class TimerTests
         Assert.False(t.Change(TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Change_WhenDisposedBeforeItTakesTheLock_ReturnsFalseAndNeverFires(bool active)
+    {
+        var counter = 0;
+        var dueTime = TimeSpan.FromSeconds(1);
+        var timeProvider = new FakeTimeProvider();
+        var timer = (Timer)timeProvider.CreateTimer(_ => counter++, null, active ? dueTime : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+        // what another thread's Dispose does when it gets in after Change has seen a timer that isn't disposed yet
+        timer.Changing += (_, _) => timer.Dispose();
+
+        Assert.False(timer.Change(dueTime, Timeout.InfiniteTimeSpan));
+
+        timeProvider.Advance(dueTime);
+        Assert.Equal(0, counter);
+        Assert.Empty(timeProvider.Waiters);
+    }
+
     [Fact(Skip = "Flaky, https://github.com/dotnet/extensions/issues/6567")]
     public void CreateTimer_WhenDisposed_RemovesWaiterFromQueue()
     {

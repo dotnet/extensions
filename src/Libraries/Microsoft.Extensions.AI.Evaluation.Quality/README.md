@@ -51,6 +51,36 @@ For `Microsoft.Extensions.AI.Evaluation` library usage examples, see the followi
 * [Tutorial: Evaluate response quality with caching and reporting](https://learn.microsoft.com/dotnet/ai/evaluation/evaluate-with-reporting)
 * [Tutorial: Evaluate response safety with caching and reporting](https://learn.microsoft.com/dotnet/ai/evaluation/evaluate-safety)
 
+## Using a reasoning model as the judge
+
+The quality evaluators in `Microsoft.Extensions.AI.Evaluation.Quality` send fixed `ChatOptions` to the judge chat client
+(for example, temperature 0, top-p 1, presence and frequency penalties 0, and a maximum output token limit; the exact
+options vary by evaluator, see the remarks on each evaluator). Reasoning models (for example, the GPT-5 family and the
+o-series) do not support the sampling parameters (`temperature`, `top_p`, `presence_penalty`, and
+`frequency_penalty`), so requests from an evaluator to such a model are rejected unless those parameters are cleared.
+
+To use a reasoning model as the judge, wrap it with `ConfigureOptions` so the unsupported parameters are cleared
+before the request reaches the model:
+
+```csharp
+IChatClient judge = reasoningModelClient
+    .AsBuilder()
+    .ConfigureOptions(options =>
+    {
+        options.Temperature = null;
+        options.TopP = null;
+        options.PresencePenalty = null;
+        options.FrequencyPenalty = null;
+        options.MaxOutputTokens = null; // Reasoning tokens count against the output limit.
+    })
+    .Build();
+
+var chatConfiguration = new ChatConfiguration(judge);
+```
+
+Note that without `temperature` set to 0, scores are less deterministic, and the evaluation prompts were tuned for
+GPT-4o.
+
 ## Feedback & Contributing
 
 We welcome feedback and contributions in [our GitHub repo](https://github.com/dotnet/extensions).
