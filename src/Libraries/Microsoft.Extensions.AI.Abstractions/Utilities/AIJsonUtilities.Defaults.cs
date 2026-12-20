@@ -118,6 +118,9 @@ public static partial class AIJsonUtilities
     // Temporary workaround: [Experimental] AIContent types registered in CreateDefaultOptions.
     [JsonSerializable(typeof(ToolAdditionContent))]
     [JsonSerializable(typeof(ToolRemovalContent))]
+    [JsonSerializable(typeof(IList<AIContent>))]
+    [JsonSerializable(typeof(IList<string>))]
+    [JsonSerializable(typeof(HostedMcpServerToolApprovalMode))]
 
     // IEmbeddingGenerator
     [JsonSerializable(typeof(EmbeddingGenerationOptions))]

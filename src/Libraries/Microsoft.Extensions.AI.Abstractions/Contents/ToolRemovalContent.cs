@@ -48,5 +48,9 @@ public sealed class ToolRemovalContent : AIContent
     /// <summary>
     /// Gets the name of the tool that stops being available.
     /// </summary>
+    /// <remarks>
+    /// This is the tool's <see cref="AITool.Name"/>, except for a <see cref="HostedMcpServerTool"/>, where it is the
+    /// <see cref="HostedMcpServerTool.ServerName"/>.
+    /// </remarks>
     public string ToolName { get; }
 }

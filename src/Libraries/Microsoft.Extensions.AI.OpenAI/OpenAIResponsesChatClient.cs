@@ -106,8 +106,9 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         OpenAIClientExtensions.AddOpenAIApiType(OpenAIClientExtensions.OpenAIApiTypeResponses);
 
         // Convert the inputs into what ResponsesClient expects.
-        // Tools that the history introduces with a ToolAdditionContent are sent at that position as an additional_tools item.
-        var openAIOptions = AsCreateResponseOptions(ToolChanges.WithoutIntroducedTools(ref messages, options), out string? openAIConversationId);
+        // Functions that the history introduces with a ToolAdditionContent are sent at that position as an additional_tools item.
+        // Changes to other tools are applied to the tools declared up front.
+        var openAIOptions = AsCreateResponseOptions(ToolChanges.WithFunctionsIntroducedInHistory(ref messages, options), out string? openAIConversationId);
 
         // Provided continuation token signals that an existing background response should be fetched.
         if (GetContinuationToken(messages, options) is { } token)
@@ -331,8 +332,9 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
 
         OpenAIClientExtensions.AddOpenAIApiType(OpenAIClientExtensions.OpenAIApiTypeResponses);
 
-        // Tools that the history introduces with a ToolAdditionContent are sent at that position as an additional_tools item.
-        var openAIOptions = AsCreateResponseOptions(ToolChanges.WithoutIntroducedTools(ref messages, options), out string? openAIConversationId);
+        // Functions that the history introduces with a ToolAdditionContent are sent at that position as an additional_tools item.
+        // Changes to other tools are applied to the tools declared up front.
+        var openAIOptions = AsCreateResponseOptions(ToolChanges.WithFunctionsIntroducedInHistory(ref messages, options), out string? openAIConversationId);
         openAIOptions.StreamingEnabled = true;
 
         ResponsesClientContinuationToken? token = GetContinuationToken(messages, options);
@@ -923,20 +925,28 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     }
 
     /// <summary>
-    /// Builds an <c>{"type":"additional_tools"}</c> input item from the <see cref="ToolAdditionContent"/>s in a message, or returns
-    /// <see langword="null"/> when it has none. The OpenAI .NET SDK doesn't expose this item type, so the JSON is constructed manually.
+    /// Builds an <c>{"type":"additional_tools"}</c> input item from the <see cref="ToolAdditionContent"/>s in a message that add
+    /// a function, or returns <see langword="null"/> when it has none. The OpenAI .NET SDK doesn't expose this item type, so the
+    /// JSON is constructed manually.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Only functions are sent in the item. The Responses API accepts other tool types there, but as of 2026-12-20 the model
+    /// can't use a hosted tool (such as web search or an MCP server) that arrives that way, so
+    /// <see cref="ToolChanges.WithFunctionsIntroducedInHistory"/> declares those up front instead.
+    /// </para>
+    /// <para>
     /// The Responses API has no item for removing a tool, so <see cref="ToolRemovalContent"/> isn't sent.
+    /// </para>
     /// </remarks>
     internal static ResponseItem? ToAdditionalToolsItem(ChatMessage message, ChatOptions? options)
     {
         List<FunctionTool>? tools = null;
         foreach (AIContent content in message.Contents)
         {
-            if (content is ToolAdditionContent addition)
+            if (content is ToolAdditionContent { Tool: AIFunctionDeclaration function })
             {
-                (tools ??= []).Add(ToResponseTool(addition.Tool, options));
+                (tools ??= []).Add(ToResponseTool(function, options));
             }
         }
 
@@ -1378,6 +1388,12 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             if (ToAdditionalToolsItem(input, options) is { } additionalTools)
             {
                 yield return additionalTools;
+            }
+
+            // A message that holds only tool changes has nothing else to send.
+            if (input.Contents.Count > 0 && input.Contents.All(static c => c is ToolAdditionContent or ToolRemovalContent))
+            {
+                continue;
             }
 
             if (input.Role == ChatRole.System ||

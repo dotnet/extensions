@@ -9624,4 +9624,185 @@ public class OpenAIResponseClientTests
 
         Assert.Equal("Hello!", updates.ToChatResponse().Text);
     }
+
+    [Fact]
+    public async Task ToolAdditionContent_HostedTools_DeclaredUpFront()
+    {
+        const string Input = """
+            {
+                "model": "gpt-4o-mini",
+                "input": [
+                    {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{ "type": "input_text", "text": "Summarize the report." }]
+                    },
+                    {
+                        "type": "additional_tools",
+                        "role": "developer",
+                        "tools": [
+                            {
+                                "type": "function",
+                                "name": "ReplyToUser",
+                                "description": "Replies to the user.",
+                                "parameters": {
+                                    "type": "object",
+                                    "required": ["text"],
+                                    "properties": { "text": { "type": "string" } },
+                                    "additionalProperties": false
+                                },
+                                "strict": true
+                            }
+                        ]
+                    },
+                    {
+                        "type": "message",
+                        "role": "system",
+                        "content": [{ "type": "input_text", "text": "An MCP server connected." }]
+                    }
+                ],
+                "tools": [
+                    {
+                        "type": "function",
+                        "name": "GetWeather",
+                        "description": "Gets the weather.",
+                        "parameters": {
+                            "type": "object",
+                            "required": [],
+                            "properties": {},
+                            "additionalProperties": false
+                        },
+                        "strict": true
+                    },
+                    {
+                        "type": "mcp",
+                        "server_label": "deepwiki",
+                        "server_url": "https://mcp.deepwiki.com/mcp"
+                    }
+                ]
+            }
+            """;
+
+        const string Output = """
+            {
+              "id": "resp_001",
+              "object": "response",
+              "created_at": 1741892091,
+              "status": "completed",
+              "model": "gpt-4o-mini",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_001",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{"type": "output_text", "text": "Hello!", "annotations": []}]
+                }
+              ]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        var getWeather = AIFunctionFactory.Create(() => 42, "GetWeather", "Gets the weather.");
+        var replyToUser = AIFunctionFactory.Create((string text) => text, "ReplyToUser", "Replies to the user.");
+
+        // The Responses API takes only functions at a position in the conversation. The MCP server that the history adds is
+        // declared up front, and the web search tool that it removes is left out. ReplyToUser is still sent at its position.
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User, "Summarize the report."),
+            new(ChatRole.System,
+            [
+                new TextContent("An MCP server connected."),
+                new ToolAdditionContent(new HostedMcpServerTool("deepwiki", new Uri("https://mcp.deepwiki.com/mcp"))),
+                new ToolAdditionContent(replyToUser),
+                new ToolRemovalContent("web_search"),
+            ]),
+        ];
+
+        var response = await client.GetResponseAsync(messages, new()
+        {
+            Tools = [getWeather, replyToUser, new HostedWebSearchTool()],
+            AdditionalProperties = new() { ["strict"] = true },
+        });
+
+        Assert.Equal("Hello!", response.Text);
+    }
+
+    [Fact]
+    public async Task ToolAdditionContent_HostedMcpServerTool_DeserializedWithHeadersSetAgain()
+    {
+        const string Input = """
+            {
+                "model": "gpt-4o-mini",
+                "input": [
+                    {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{ "type": "input_text", "text": "Summarize the report." }]
+                    }
+                ],
+                "tools": [
+                    {
+                        "type": "mcp",
+                        "server_label": "deepwiki",
+                        "server_url": "https://mcp.deepwiki.com/mcp",
+                        "headers": { "Authorization": "Bearer secret-token" }
+                    }
+                ]
+            }
+            """;
+
+        const string Output = """
+            {
+              "id": "resp_001",
+              "object": "response",
+              "created_at": 1741892091,
+              "status": "completed",
+              "model": "gpt-4o-mini",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_001",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{"type": "output_text", "text": "Hello!", "annotations": []}]
+                }
+              ]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        // A serialized history holds the MCP server without its headers, so they are set again after it is read back.
+        // The message that added the server is a user message that holds nothing else, so no item is sent for it.
+        List<ChatMessage> history =
+        [
+            new(ChatRole.User, "Summarize the report."),
+            new(ChatRole.User,
+            [
+                new ToolAdditionContent(new HostedMcpServerTool("deepwiki", new Uri("https://mcp.deepwiki.com/mcp"))
+                {
+                    Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer secret-token" },
+                }),
+            ]),
+        ];
+
+        string json = JsonSerializer.Serialize(history, AIJsonUtilities.DefaultOptions);
+        Assert.DoesNotContain("secret-token", json);
+
+        List<ChatMessage> messages = JsonSerializer.Deserialize<List<ChatMessage>>(json, AIJsonUtilities.DefaultOptions)!;
+        HostedMcpServerTool tool = Assert.IsType<HostedMcpServerTool>(Assert.IsType<ToolAdditionContent>(messages[1].Contents[0]).Tool);
+        Assert.Null(tool.Headers);
+        tool.Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer secret-token" };
+
+        var response = await client.GetResponseAsync(messages);
+
+        Assert.Equal("Hello!", response.Text);
+    }
 }

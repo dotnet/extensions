@@ -471,6 +471,86 @@ public class OpenAIChatClientTests
     }
 
     [Fact]
+    public async Task ToolChangeContents_HostedTool_AppliedToTools()
+    {
+        const string Input = """
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "hello"
+                    }
+                ],
+                "model": "gpt-4o-mini",
+                "tools": [
+                    {
+                        "function": {
+                            "description": "Searches.",
+                            "name": "search",
+                            "strict": true,
+                            "parameters": {
+                                "type": "object",
+                                "required": [],
+                                "properties": {},
+                                "additionalProperties": false
+                            }
+                        },
+                        "type": "function"
+                    }
+                ],
+                "tool_choice": "auto",
+                "web_search_options": {}
+            }
+            """;
+
+        const string Output = """
+            {
+              "id": "chatcmpl-ADx3PvAnCwJg0woha4pYsBTi3ZpOI",
+              "object": "chat.completion",
+              "created": 1727888631,
+              "model": "gpt-4o-mini-2024-07-18",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hello! How can I assist you today?",
+                    "refusal": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": "stop"
+                }
+              ]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateChatClient(httpClient, "gpt-4o-mini");
+
+        // The history adds a web search tool, and removes the MCP server named "search". Chat Completions takes neither
+        // at a position in the conversation. The function of the same name as the MCP server is a different tool: the history
+        // adds it after the removal, so it is declared.
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User, "hello"),
+            new(ChatRole.System,
+            [
+                new ToolAdditionContent(new HostedWebSearchTool()),
+                new ToolRemovalContent("search"),
+                new ToolAdditionContent(AIFunctionFactory.Create(() => 42, "search", "Searches.").AsDeclarationOnly()),
+            ]),
+        ];
+
+        var response = await client.GetResponseAsync(messages, new()
+        {
+            Tools = [new HostedMcpServerTool("search", new Uri("https://mcp.example.com/search"))],
+            AdditionalProperties = new() { ["strict"] = true },
+        });
+        Assert.NotNull(response);
+    }
+
+    [Fact]
     public async Task ToolChangeContents_None_MessagesEnumeratedOnce()
     {
         // The history is scanned for tool changes before it's sent, which mustn't consume a sequence that can only be enumerated once.

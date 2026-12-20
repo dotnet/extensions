@@ -4685,13 +4685,31 @@
       "Stage": "Experimental",
       "Methods": [
         {
-          "Member": "Microsoft.Extensions.AI.ToolAdditionContent.ToolAdditionContent(Microsoft.Extensions.AI.AIFunctionDeclaration tool);",
+          "Member": "Microsoft.Extensions.AI.ToolAdditionContent.ToolAdditionContent(Microsoft.Extensions.AI.AITool tool);",
           "Stage": "Experimental"
         }
       ],
       "Properties": [
         {
-          "Member": "Microsoft.Extensions.AI.AIFunctionDeclaration Microsoft.Extensions.AI.ToolAdditionContent.Tool { get; }",
+          "Member": "Microsoft.Extensions.AI.AITool Microsoft.Extensions.AI.ToolAdditionContent.Tool { get; }",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "sealed class Microsoft.Extensions.AI.ToolAdditionContent.ToolConverter",
+      "Stage": "Experimental",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.AI.ToolAdditionContent.ToolConverter.ToolConverter();",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "override Microsoft.Extensions.AI.AITool Microsoft.Extensions.AI.ToolAdditionContent.ToolConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type typeToConvert, System.Text.Json.JsonSerializerOptions options);",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "override void Microsoft.Extensions.AI.ToolAdditionContent.ToolConverter.Write(System.Text.Json.Utf8JsonWriter writer, Microsoft.Extensions.AI.AITool value, System.Text.Json.JsonSerializerOptions options);",
           "Stage": "Experimental"
         }
       ]
