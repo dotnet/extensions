@@ -34,10 +34,9 @@ By default the templates use just-built versions of library packages from this r
 .\build.cmd -build -pack     # Build a NuGet package for each project in the generated SDK.sln
 ```
 
-Once the library packages are built, the template packages can be built with references to the local package versions using the following commands:
+Once the library packages are built, the template package can be built with references to the local package versions using the following command:
 
 ```pwsh
-.\build.cmd -build -pack -projects .\src\ProjectTemplates\Microsoft.Agents.AI.ProjectTemplates\Microsoft.Agents.AI.ProjectTemplates.csproj
 .\build.cmd -build -pack -projects .\src\ProjectTemplates\Microsoft.Extensions.AI.Templates\Microsoft.Extensions.AI.Templates.csproj
 ```
 
@@ -118,33 +117,24 @@ During build, the generated content is saved into the `/artifacts/ProjectTemplat
 
 ## Installing the templates locally
 
-After building the templates package using one of the approaches above, it can be installed locally. **Note:** Since package versions don't change between local builds, the recommended steps include clearing the `Microsoft.Extensions.AI*` and `Microsoft.Agents.AI*` packages from your local nuget cache.
+After building the templates package using one of the approaches above, it can be installed locally. **Note:** Since package versions don't change between local builds, the recommended steps include clearing the `Microsoft.Extensions.AI*` packages from your local nuget cache.
 
 **Note:** For the following commands to succeed, you'll need to either install a compatible .NET SDK globally or prepend the repo's generated `.dotnet` folder to the PATH environment variable.
 
 ```pwsh
 # Uninstall any existing version of the templates
-dotnet new uninstall Microsoft.Agents.AI.ProjectTemplates
 dotnet new uninstall Microsoft.Extensions.AI.Templates
 
 # Clear the packages from the NuGet cache since the local package version does not change
-Remove-Item ~\.nuget\packages\Microsoft.Agents.AI* -Recurse -Force
 Remove-Item ~\.nuget\packages\Microsoft.Extensions.AI* -Recurse -Force
 
 # Install the templates from the generated .nupkg file (in the artifacts/packages folder)
-dotnet new install .\artifacts\packages\Debug\Shipping\Microsoft.Agents.AI.ProjectTemplates*.nupkg
 dotnet new install .\artifacts\packages\Debug\Shipping\Microsoft.Extensions.AI.Templates*.nupkg
 ```
 
 Finally, create a project from the template and run it:
 
 ```pwsh
-    dotnet new aiagent-webapi `
-        --provider <azureopenai | ollama | openai> `
-        [--managed-identity]
-
-# or
-
     dotnet new aichatweb `
         --provider <azureopenai | ollama | openai> `
         [--vector-store <azureaisearch | local | qdrant>] `

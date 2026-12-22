@@ -50,9 +50,7 @@ Steps:
 
 1. Inspect artifact `resource.type`, then download/extract matching official `PackageArtifacts` with the appropriate PipelineArtifact or authenticated Container ZIP mechanism (local inspection only; the pipeline reads the artifacts from the build itself).
    - If in-session artifact download/auth fails, hand off this step to the user's terminal and ask them to return the local extracted package folder path.
-2. Build and obtain approval for the artifact-derived manifest by following [package scope and dependency validation](../../references/package-scope-and-dependency-validation.md). Treat any required non-public dependency as a blocking packaging error. Exclude non-shipping transport packages and:
-   - `Microsoft.Agents.AI.ProjectTemplates` is published separately, outside this release process. Exclude it from this pipeline's manifest and package list.
-   - Any `*.symbols.nupkg` (the pipeline rejects symbols packages; symbols reach msdl through the channel promotion in Sub-stage 2).
+2. Build and obtain approval for the artifact-derived manifest by following [package scope and dependency validation](../../references/package-scope-and-dependency-validation.md). Treat any required non-public dependency as a blocking packaging error. Exclude non-shipping transport packages and any `*.symbols.nupkg` (the pipeline rejects symbols packages; symbols reach msdl through the channel promotion in Sub-stage 2).
 3. Inventory the dependency closure and validate all selected library TFMs' **original** Portable PDB identity/checksum, usable nonempty Source Link mappings and coverage as required by the candidate gate. Record results and source artifact; publication approval is tied to source/build/BAR/manifest hashes. The dependency restore for real publication is a separate gate in step 6.
 4. Compose the pipeline parameters from the approved manifest:
    - `extensionsBuildId`: the official build ID (`extensions-ci-official`) the manifest came from.
