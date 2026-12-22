@@ -109,12 +109,21 @@ function Read-NupkgRestorePlan {
     foreach ($folder in $assetTfms) {
         if (-not (ConvertTo-ShortTfm $folder)) { $unknown.Add($folder) }
     }
-    $tfms = @(@($groups.Tfm) + @($assetTfms | ForEach-Object { ConvertTo-ShortTfm $_ }) |
-        Where-Object { $_ } | Sort-Object -Unique)
     $kind = if ($types | Where-Object { $_ -in @('Template', 'DotnetTool', 'DotnetCliTool') }) { 'PackageDownload' } else { 'PackageReference' }
-    if (-not $tfms -or $kind -eq 'PackageDownload') {
-        if ($flat -and $kind -eq 'PackageReference') { $groups.Add([pscustomobject]@{ Tfm = $DefaultTfm; Dependencies = $flat }) }
-        $tfms = @($DefaultTfm)
+    if ($kind -eq 'PackageDownload') {
+        if (-not $groups.Count -and $flat) {
+            $groups.Add([pscustomobject]@{ Tfm = $DefaultTfm; Dependencies = $flat })
+        }
+        $tfms = @($groups.Tfm | Sort-Object -Unique)
+        if (-not $tfms) { $tfms = @($DefaultTfm) }
+    }
+    else {
+        $tfms = @(@($groups.Tfm) + @($assetTfms | ForEach-Object { ConvertTo-ShortTfm $_ }) |
+            Where-Object { $_ } | Sort-Object -Unique)
+        if (-not $tfms) { $tfms = @($DefaultTfm) }
+        if (-not $groups.Count -and $flat) {
+            foreach ($tfm in $tfms) { $groups.Add([pscustomobject]@{ Tfm = $tfm; Dependencies = $flat }) }
+        }
     }
     [pscustomobject]@{
         Id = $meta.id; Version = $meta.version; PackageTypes = $types; Kind = $kind; Tfms = $tfms
@@ -183,10 +192,33 @@ function Invoke-PackageRestore {
     $dir = Join-Path $ProjectRoot ($Plan.Id + '.' + $Plan.Version)
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $project = Join-Path $dir 'consumer.csproj'
-    $item = if ($Plan.Kind -eq 'PackageDownload') {
-        "<PackageDownload Include=`"$($Plan.Id)`" Version=`"[$($Plan.Version)]`" />"
+    $escape = { param([string]$Value) [Security.SecurityElement]::Escape($Value) }
+    $items = [Text.StringBuilder]::new()
+    if ($Plan.Kind -eq 'PackageDownload') {
+        [void]$items.AppendLine('  <ItemGroup>')
+        $id = & $escape $Plan.Id
+        $version = & $escape $Plan.Version
+        [void]$items.AppendLine("    <PackageDownload Include=`"$id`" Version=`"[$version]`" />")
+        [void]$items.AppendLine('  </ItemGroup>')
+        foreach ($group in $Plan.DependencyGroups) {
+            $tfm = & $escape $group.Tfm
+            $condition = "'`$(TargetFramework)' == '$tfm'"
+            [void]$items.AppendLine("  <ItemGroup Condition=`"$condition`">")
+            foreach ($dependency in $group.Dependencies) {
+                $dependencyId = & $escape $dependency.Id
+                $dependencyRange = & $escape $dependency.Range
+                [void]$items.AppendLine("    <PackageReference Include=`"$dependencyId`" Version=`"$dependencyRange`" />")
+            }
+            [void]$items.AppendLine('  </ItemGroup>')
+        }
     }
-    else { "<PackageReference Include=`"$($Plan.Id)`" Version=`"[$($Plan.Version)]`" />" }
+    else {
+        [void]$items.AppendLine('  <ItemGroup>')
+        $id = & $escape $Plan.Id
+        $version = & $escape $Plan.Version
+        [void]$items.AppendLine("    <PackageReference Include=`"$id`" Version=`"[$version]`" />")
+        [void]$items.AppendLine('  </ItemGroup>')
+    }
     @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -195,9 +227,7 @@ function Invoke-PackageRestore {
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
   </PropertyGroup>
-  <ItemGroup>
-    $item
-  </ItemGroup>
+$($items.ToString().TrimEnd())
 </Project>
 "@ | Set-Content -LiteralPath $project -Encoding utf8
 
@@ -236,45 +266,48 @@ function Invoke-PackageRestore {
         $id, $version = $key -split '/', 2
         $metadata = Join-Path $GlobalPackagesFolder "$($id.ToLowerInvariant())\$($version.ToLowerInvariant())\.nupkg.metadata"
         $source = if (Test-Path -LiteralPath $metadata) { (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).source } else { '' }
-        $libraries[$id] = [pscustomobject]@{ Id = $id; Version = $version; Source = $source }
+        $libraries[$key] = [pscustomobject]@{ Id = $id; Version = $version; Source = $source }
     }
     if ($Plan.Kind -eq 'PackageDownload') {
         # PackageDownload items are not in the assets libraries; read them from the packages folder.
         $metadata = Join-Path $GlobalPackagesFolder "$($Plan.Id.ToLowerInvariant())\$($Plan.Version.ToLowerInvariant())\.nupkg.metadata"
         if (Test-Path -LiteralPath $metadata) {
             $source = (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).source
-            $libraries[$Plan.Id] = [pscustomobject]@{ Id = $Plan.Id; Version = $Plan.Version; Source = $source }
+            $libraries["$($Plan.Id)/$($Plan.Version)"] = [pscustomobject]@{ Id = $Plan.Id; Version = $Plan.Version; Source = $source }
         }
     }
-    $row.ResolvedPackages = @($libraries.Values | Sort-Object Id)
+    $row.ResolvedPackages = @($libraries.Values | Sort-Object Id, Version, Source)
 
     $dependencies = [Collections.Generic.List[object]]::new()
-    if ($Plan.Kind -eq 'PackageReference') {
-        $targets = @{}
-        foreach ($key in @($assets['targets'].Keys)) { $targets[(ConvertTo-ShortTfm ($key -split '/')[0])] = $assets['targets'][$key] }
-        foreach ($tfm in $Plan.Tfms) {
-            $target = $targets[$tfm]
-            if (-not $target -or -not $target.ContainsKey("$($Plan.Id)/$($Plan.Version)")) {
-                $row.Failures += "Package $($Plan.Id) $($Plan.Version) is not in the $tfm restore graph."
-                continue
-            }
-            $group = $Plan.DependencyGroups | Where-Object Tfm -eq $tfm | Select-Object -First 1
-            foreach ($dep in @($group.Dependencies | Where-Object { $_ })) {
-                $resolvedKey = @($target.Keys | Where-Object { ($_ -split '/', 2)[0] -eq $dep.Id }) | Select-Object -First 1
-                $resolved = if ($resolvedKey) { ($resolvedKey -split '/', 2)[1] } else { '' }
-                $minimum = Get-RangeMinimum $dep.Range
-                $dependencies.Add([pscustomobject]@{
-                        Tfm = $tfm; Id = $dep.Id; Range = $dep.Range; Resolved = $resolved
-                        Source = if ($libraries[$dep.Id]) { $libraries[$dep.Id].Source } else { '' }
-                        MatchesMinimum = ($resolved -and $resolved -eq $minimum)
-                    })
-                if (-not $resolved) { $row.Failures += "$tfm dependency $($dep.Id) $($dep.Range) did not resolve." }
-            }
+    $targets = @{}
+    foreach ($key in @($assets['targets'].Keys)) { $targets[(ConvertTo-ShortTfm ($key -split '/')[0])] = $assets['targets'][$key] }
+    foreach ($tfm in $Plan.Tfms) {
+        $target = $targets[$tfm]
+        if (-not $target) {
+            $row.Failures += "No restore graph was produced for $tfm."
+            continue
+        }
+        if ($Plan.Kind -eq 'PackageReference' -and -not $target.ContainsKey("$($Plan.Id)/$($Plan.Version)")) {
+            $row.Failures += "Package $($Plan.Id) $($Plan.Version) is not in the $tfm restore graph."
+            continue
+        }
+        $group = $Plan.DependencyGroups | Where-Object Tfm -eq $tfm | Select-Object -First 1
+        foreach ($dep in @($group.Dependencies | Where-Object { $_ })) {
+            $resolvedKey = @($target.Keys | Where-Object { ($_ -split '/', 2)[0] -eq $dep.Id }) | Select-Object -First 1
+            $resolved = if ($resolvedKey) { ($resolvedKey -split '/', 2)[1] } else { '' }
+            $minimum = Get-RangeMinimum $dep.Range
+            $resolvedLibrary = if ($resolvedKey) { $libraries[$resolvedKey] } else { $null }
+            $dependencies.Add([pscustomobject]@{
+                    Tfm = $tfm; Id = $dep.Id; Range = $dep.Range; Resolved = $resolved
+                    Source = if ($resolvedLibrary) { $resolvedLibrary.Source } else { '' }
+                    MatchesMinimum = ($resolved -and $resolved -eq $minimum)
+                })
+            if (-not $resolved) { $row.Failures += "$tfm dependency $($dep.Id) $($dep.Range) did not resolve." }
         }
     }
     $row.ResolvedDependencies = $dependencies.ToArray()
 
-    $candidate = $libraries[$Plan.Id]
+    $candidate = $libraries["$($Plan.Id)/$($Plan.Version)"]
     $row.CandidateSource = if ($candidate) { $candidate.Source } else { '' }
     if (-not $candidate -or $candidate.Version -ne $Plan.Version) {
         $row.Failures += "Candidate $($Plan.Id) $($Plan.Version) was not restored at its exact version."
@@ -394,8 +427,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         try { $report.Sdk = (& dotnet --version | Out-String).Trim() } finally { Pop-Location }
         Invoke-DependencyResolutionCheck -Manifest $ManifestPath -Packages $PackageDir -CheckMode $Mode -Sources $Feed `
             -DefaultTfm $DefaultTargetFramework -Root $root -Limit $Max | ForEach-Object { $rows.Add($_) }
-        $manifestIds = @((Read-ReleaseManifest -Path $ManifestPath).Id)
-        $report.UpstreamPackages = @($rows | ForEach-Object { $_.ResolvedPackages } | Where-Object { $_ -and $_.Id -notin $manifestIds } |
+        $manifestPackages = @((Read-ReleaseManifest -Path $ManifestPath) | ForEach-Object { "$($_.Id)/$($_.Version)" })
+        $report.UpstreamPackages = @($rows | ForEach-Object { $_.ResolvedPackages } |
+            Where-Object { $_ -and "$($_.Id)/$($_.Version)" -notin $manifestPackages } |
             Sort-Object Id, Version, Source -Unique)
         $unknown = @($rows | Where-Object Result -eq 'source-unavailable')
         $failures = @($rows | Where-Object { $_.Result -notin @('resolved', 'source-unavailable') })

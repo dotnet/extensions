@@ -65,7 +65,7 @@ releases' package/version sets afresh; do not hardcode these versions into a gen
 
 ## Dependency resolution
 
-Run `validate-release/scripts/Test-DependencyResolution.ps1` as the gate; do not hand-roll restores. It requires a nonempty approved manifest (tab-separated `id version filename sha256`, `#` comments allowed), checks each artifact's SHA256 and nuspec identity, and restores one throwaway consumer per package at `[version]` for every nuspec/lib TFM (`PackageDownload` for template and tool packages). It writes a clean `NuGet.config` (`<clear />`), a fresh global packages folder and HTTP cache, and suppresses the repo's `Directory.*` imports, so run it with an installed SDK from any directory.
+Run `validate-release/scripts/Test-DependencyResolution.ps1` as the gate; do not hand-roll restores. It requires a nonempty approved manifest (tab-separated `id version filename sha256`, `#` comments allowed) and checks each artifact's SHA256 and nuspec identity. For every applicable TFM, it restores a throwaway consumer with a version-pinned `PackageReference`, or for template/tool packages a `PackageDownload` plus explicit references for that nuspec dependency group; this validates their dependencies even though `PackageDownload` does not restore them. It writes a clean `NuGet.config` (`<clear />`), a fresh global packages folder and HTTP cache, and suppresses the repo's `Directory.*` imports, so run it with an installed SDK from any directory.
 
 ```powershell
 # Prepublication gate (after the upstream listing gate passes, before requesting real-run approval)

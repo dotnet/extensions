@@ -10,17 +10,33 @@ Describe 'Release dependency resolution' {
 
         function New-TestNupkg {
             param([string]$Dir, [string]$Id, [string]$Version, [string]$Tfm = 'net10.0',
-                [object[]]$Dependencies = @(), [string]$PackageType)
+                [object[]]$Dependencies = @(), [string]$PackageType,
+                [object[]]$DependencyGroups = @(), [string[]]$AssetTfms = @(),
+                [object[]]$FlatDependencies = @())
             New-Item -ItemType Directory -Path $Dir -Force | Out-Null
             $deps = ($Dependencies | ForEach-Object { "<dependency id=`"$($_.Id)`" version=`"$($_.Range)`" />" }) -join ''
             $types = if ($PackageType) { "<packageTypes><packageType name=`"$PackageType`" /></packageTypes>" } else { '' }
+            $groups = if ($DependencyGroups) {
+                ($DependencyGroups | ForEach-Object {
+                        $groupDeps = ($_.Dependencies | ForEach-Object { "<dependency id=`"$($_.Id)`" version=`"$($_.Range)`" />" }) -join ''
+                        "<group targetFramework=`"$($_.Tfm)`">$groupDeps</group>"
+                    }) -join ''
+            }
+            elseif ($FlatDependencies) {
+                ($FlatDependencies | ForEach-Object { "<dependency id=`"$($_.Id)`" version=`"$($_.Range)`" />" }) -join ''
+            }
+            else { "<group targetFramework=`"$Tfm`">$deps</group>" }
             $nuspec = "<?xml version=`"1.0`"?><package xmlns=`"http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd`"><metadata>" +
                 "<id>$Id</id><version>$Version</version><authors>t</authors><description>t</description>$types" +
-                "<dependencies><group targetFramework=`"$Tfm`">$deps</group></dependencies></metadata></package>"
+                "<dependencies>$groups</dependencies></metadata></package>"
             $path = Join-Path $Dir "$Id.$Version.nupkg"
             $zip = [IO.Compression.ZipFile]::Open($path, 'Create')
             try {
-                foreach ($entry in @(@("$Id.nuspec", $nuspec), @("lib/$Tfm/_._", ''))) {
+                $assetFrameworks = if ($AssetTfms) { $AssetTfms } else { @($Tfm) }
+                $entries = [Collections.Generic.List[object]]::new()
+                $entries.Add([string[]]@("$Id.nuspec", $nuspec))
+                foreach ($assetTfm in $assetFrameworks) { $entries.Add([string[]]@("lib/$assetTfm/_._", '')) }
+                foreach ($entry in $entries) {
                     $writer = [IO.StreamWriter]::new($zip.CreateEntry($entry[0]).Open())
                     try { $writer.Write($entry[1]) } finally { $writer.Dispose() }
                 }
@@ -38,8 +54,10 @@ Describe 'Release dependency resolution' {
         }
 
         function New-CandidatePackage {
-            param([string]$Dir, [string]$Id, [string]$Version, [object[]]$Dependencies = @())
-            $file = New-TestNupkg -Dir $Dir -Id $Id -Version $Version -Dependencies $Dependencies
+            param([string]$Dir, [string]$Id, [string]$Version, [object[]]$Dependencies = @(),
+                [string]$PackageType, [object[]]$DependencyGroups = @(), [string[]]$AssetTfms = @())
+            $file = New-TestNupkg -Dir $Dir -Id $Id -Version $Version -Dependencies $Dependencies `
+                -PackageType $PackageType -DependencyGroups $DependencyGroups -AssetTfms $AssetTfms
             [pscustomobject]@{ Id = $Id; Version = $Version; FileName = $file.Name; FullName = $file.FullName }
         }
     }
@@ -57,6 +75,16 @@ Describe 'Release dependency resolution' {
         $plan = Read-NupkgRestorePlan -Path $file.FullName
         $plan.Kind | Should -Be 'PackageDownload'
         $plan.Tfms | Should -Be @('net10.0')
+        $plan.DependencyGroups[0].Dependencies | Should -BeNullOrEmpty
+    }
+
+    It 'applies flat dependencies to every package TFM' {
+        $file = New-TestNupkg -Dir (Join-Path $TestDrive 'flat-dependencies') -Id 'T' -Version '1.0.0' `
+            -FlatDependencies @([pscustomobject]@{ Id = 'Shared.Dependency'; Range = '1.0.0' }) `
+            -AssetTfms @('net10.0', 'net10.0-windows')
+        $plan = Read-NupkgRestorePlan -Path $file.FullName
+        $plan.DependencyGroups.Tfm | Should -Be @('net10.0', 'net10.0-windows')
+        $plan.DependencyGroups.Dependencies.Id | Should -Be @('Shared.Dependency', 'Shared.Dependency')
     }
 
     It 'rejects a manifest with no packages' {
@@ -97,8 +125,28 @@ Describe 'Release dependency resolution' {
             $rows[1].CandidateSource | Should -Be ([IO.Path]::GetFullPath($candidates))
         }
 
-        It 'restores published candidates from the feed' {
-            $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.A' -Version '1.0.0'
+        It 'preserves dependency versions and sources across target frameworks' {
+            New-TestNupkg -Dir $feed -Id 'Upstream.Lib' -Version '1.0.0' | Out-Null
+            $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.MultiTfm' -Version '1.0.0' `
+                -DependencyGroups @(
+                    [pscustomobject]@{ Tfm = 'net10.0'; Dependencies = @([pscustomobject]@{ Id = 'Upstream.Lib'; Range = '1.0.0' }) }
+                    [pscustomobject]@{ Tfm = 'net10.0-windows'; Dependencies = @([pscustomobject]@{ Id = 'Upstream.Lib'; Range = '2.1.0' }) }
+                ) -AssetTfms @('net10.0', 'net10.0-windows')
+            New-Manifest -Path (Join-Path $root 'm.tsv') -Packages @($a)
+
+            $row = Invoke-DependencyResolutionCheck -Manifest (Join-Path $root 'm.tsv') -Packages $candidates `
+                -Sources @($feed) -Root (Join-Path $root 'work')
+            $row.Result | Should -Be 'resolved'
+            $row.ResolvedDependencies | ForEach-Object { $_.Source | Should -Be ([IO.Path]::GetFullPath($feed)) }
+            $row.ResolvedDependencies | ForEach-Object { "$($_.Tfm):$($_.Resolved)" } |
+                Should -Be @('net10.0:1.0.0', 'net10.0-windows:2.1.0')
+            $row.ResolvedPackages | Where-Object Id -eq 'Upstream.Lib' | ForEach-Object Version |
+                Should -Be @('1.0.0', '2.1.0')
+        }
+
+        It 'restores published candidates and dependencies from the feed' {
+            $a = New-CandidatePackage -Dir $candidates -Id 'Candidate.A' -Version '1.0.0' -Dependencies @(
+                [pscustomobject]@{ Id = 'Upstream.Lib'; Range = '2.1.0' })
             New-Manifest -Path (Join-Path $root 'm.tsv') -Packages @($a)
             Copy-Item -LiteralPath $a.FullName -Destination $feed
 
@@ -106,6 +154,8 @@ Describe 'Release dependency resolution' {
                 -CheckMode Published -Sources @($feed) -Root (Join-Path $root 'work')
             $row.Result | Should -Be 'resolved'
             $row.CandidateSource | Should -Be ([IO.Path]::GetFullPath($feed))
+            $row.ResolvedDependencies[0].Resolved | Should -Be '2.1.0'
+            $row.ResolvedDependencies[0].Source | Should -Be ([IO.Path]::GetFullPath($feed))
         }
 
         It 'does not restore published candidates from staged artifacts' {
@@ -140,6 +190,19 @@ Describe 'Release dependency resolution' {
                 -Sources @($feed) -Root (Join-Path $root 'work')
             $row.Result | Should -Be 'unresolved'
             $row.Detail | Should -Match 'NU1101'
+        }
+
+        It 'fails when a template dependency is missing' {
+            $template = New-CandidatePackage -Dir $candidates -Id 'Template.Candidate' -Version '1.0.0' `
+                -PackageType 'Template' -Dependencies @(
+                    [pscustomobject]@{ Id = 'Missing.Template.Dependency'; Range = '1.0.0' })
+            New-Manifest -Path (Join-Path $root 'm.tsv') -Packages @($template)
+
+            $row = Invoke-DependencyResolutionCheck -Manifest (Join-Path $root 'm.tsv') -Packages $candidates `
+                -Sources @($feed) -Root (Join-Path $root 'work')
+            $row.Result | Should -Be 'unresolved'
+            $row.Detail | Should -Match 'NU1101'
+            $row.ResolvedDependencies[0].Resolved | Should -BeNullOrEmpty
         }
 
         It 'reports an artifact whose hash does not match the manifest' {
