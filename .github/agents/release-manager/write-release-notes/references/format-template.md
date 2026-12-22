@@ -64,6 +64,15 @@ Use this template for monthly releases (e.g. v10.3.0 → v10.4.0). Confirm versi
 * @user submitted issue #1234 (resolved by #5678)
 * @user1 @user2 @user3 reviewed pull requests
 
+## Packages in this release
+
+[Include when package versions differ or package scope needs to be explicit. Place this section immediately before Full Changelog.]
+
+| Package | Version |
+|---------|---------|
+| Package.A | `<version>` |
+| Package.B | `<version>` |
+
 **Full Changelog**: https://github.com/dotnet/extensions/compare/v10.3.0...v10.4.0
 ```
 
@@ -74,15 +83,6 @@ manifest produced under [package scope and dependency validation](../../referenc
 
 ```markdown
 [Optional preamble — 2–3 sentences summarizing the release theme. May be omitted.]
-
-## Packages in this release
-
-[The complete final published manifest]
-
-| Package | Version |
-|---------|---------|
-| Package.A | `<version>` |
-| Package.B | `<version>` |
 
 ## What's Changed
 
@@ -95,6 +95,15 @@ manifest produced under [package scope and dependency validation](../../referenc
 * @user submitted issue #1234 (resolved by #5678)
 * @user1 @user2 reviewed pull requests
 
+## Packages in this release
+
+[The complete final published manifest; place this section immediately before Full Changelog.]
+
+| Package | Version |
+|---------|---------|
+| Package.A | `<version>` |
+| Package.B | `<version>` |
+
 **Full Changelog**: https://github.com/dotnet/extensions/compare/v10.3.0...v10.3.1
 ```
 
@@ -102,9 +111,10 @@ manifest produced under [package scope and dependency validation](../../referenc
 
 1. **Preamble** — optional. If included, summarize the release theme. Suggest a couple of options to
    the user and always offer the option of omitting it.
-2. **Packages in this release** — for patch releases only. Table of the complete final published
-   manifest with package ID and version only. Omit for full releases when all packages ship at the
-   same version with no scope exceptions.
+2. **Packages in this release** — include the complete final published manifest when package
+   versions differ or scope needs to be explicit. For a full release with uniform versions and no
+   scope exceptions, the section may be omitted. Whenever present, place it after Acknowledgements
+   and immediately before Full Changelog.
 3. **Breaking Changes** — only for stable API breaks (very rare). Omit if none.
 4. **Experimental API Changes** — omit if no experimental changes. Omit empty subsections within.
 5. **What's Changed** — grouped by area. Order areas by activity (most entries first). Omit areas with no entries.

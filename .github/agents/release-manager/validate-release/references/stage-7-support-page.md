@@ -16,6 +16,12 @@ Then follow one path:
 - **Servicing release, existing packages only** -> skip Stage 7 (Path B).
 - **Servicing release with new package(s)** -> release manager authors `dotnet/website` PR (Path C).
 
+## Completion criteria
+
+For Paths A and C, Stage 7 is complete for release purposes once a `dotnet/website` support-page PR **exists** for this release, whether the partner team or the release manager opened it, and its **diff** matches the release (version, release date and any required package or out-of-support changes). Record the PR URL and the reviewed head SHA in the approval/evidence ledger.
+
+An open PR is an acceptable end state. The `dotnet/website` team owns merging and deploying it. Do not block release wrap-up or closeout on its merge, deployment or the live page, and do not poll for them. Note the PR's state in the closeout report.
+
 ## Path A - Monthly release (review partner-team PR)
 
 The support page is maintained by a partner team in the monthly flow; this path is a review.
@@ -31,7 +37,7 @@ The support page is maintained by a partner team in the monthly flow; this path 
    - **Recently-stabilized** packages (previously preview, now stable as of this release).
 
    Exclude preview-only packages, which are not listed.
-4. If the pull request is missing or incomplete, raise it with the partner team.
+4. If the pull request is missing or incomplete, raise it with the partner team. If the user chooses to author the rollover PR instead, follow the authoring guidance below with the usual commit, push and PR gates; the result satisfies Stage 7 the same way a partner-team PR does.
 
 Treat monthly version/date rollover and missing stable package entries as separate review scopes; confirm whether the user wants a separate entries PR. A missing stable entry may be an older omission, not a newly introduced package. Exclude preview-only entries by page policy. Use prior PR **diffs**, not titles, to distinguish monthly rollover from patch updates.
 
@@ -51,12 +57,10 @@ In servicing flow, the release manager owns the website update when a new packag
    - package list entries for newly published packages,
    - any required out-of-support table changes.
 3. Ensure preview-only packages are not listed.
-4. Submit the PR and track it to completion as part of release sign-off.
+4. Submit the PR, verify its diff and record its URL. Merging and deploying it belong to the website team (see [Completion criteria](#completion-criteria)).
 
-For either authoring path, recheck open **and recently merged** partner PRs by changed file/content immediately before push/PR creation; an earlier title-only sweep is insufficient. If the user chooses an overlapping partner PR, abandon the duplicate work without pushing it. Keep package publication date, GitHub release date, page "Last updated" edit date, PR merge and deployment separate; confirm intended date semantics and preserve unrelated page history. A merged PR is not proof of deployment; record website reachability/deployed content separately.
+For either authoring path, recheck open **and recently merged** partner PRs by changed file/content immediately before push/PR creation; an earlier title-only sweep is insufficient. If the user chooses an overlapping partner PR, abandon the duplicate work without pushing it. Keep package publication date, GitHub release date and page "Last updated" edit date separate; confirm intended date semantics and preserve unrelated page history.
 
 ## After the stage
 
-This is the final validation step when applicable. The release is complete once symbols are public
-(Stage 5), branch reconciliation is complete when required (Stage 6), and Stage 7 obligations for the
-selected path are satisfied.
+Stage 7 is satisfied once the selected path's [completion criteria](#completion-criteria) are met or the stage is intentionally skipped (Path B). The remaining gate is the next-day 5c consumer restore. The release is complete once symbols are public (Stage 5), branch reconciliation is complete when required (Stage 6), Stage 7 is satisfied and 5c has passed or has a recorded exception.
