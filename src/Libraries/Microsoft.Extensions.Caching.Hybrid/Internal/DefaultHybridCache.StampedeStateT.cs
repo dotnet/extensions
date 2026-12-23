@@ -362,35 +362,6 @@ internal partial class DefaultHybridCache
                     }
 #endif
 
-                    // check whether we're going to hit a timing problem with tag invalidation
-                    if (!Cache.IsValid(CacheItem))
-                    {
-                        // When writing to L1, we need to avoid a problem where either "*" or one of
-                        // the active tags matches "now" - we get into a problem whereby it is
-                        // ambiguous whether the data is invalidated; consider all of the following happen
-                        // *in the same measured instance*:
-                        // - write with value A
-                        // - invalidate by tag (or wildcard)
-                        // - write with value B
-                        // Both A and B have the same timestamp as the invalidated one; to avoid this problem,
-                        // we need to detect this (very rare) scenario, and inject an artificial delay, such that
-                        // B effectively gets written at a later time.
-                        long time = Cache.CurrentTimestamp();
-                        if (time <= CacheItem.CreationTimestamp)
-                        {
-                            // Clock hasn't changed; this is *very rare*, and honestly mostly applies to
-                            // tests with dummy fetch calls; inject an artificial delay and re-fetch
-                            // the time.
-                            await System.Threading.Tasks.Task.Delay(1, CancellationToken.None).ConfigureAwait(false);
-                            time = Cache.CurrentTimestamp();
-                        }
-
-                        // We can safely update the timestamp without fear of torn values etc; no competing code
-                        // will access this until we set it into L1, which happens towards the *end* of this method,
-                        // and we (the current thread/path) are the only execution for this instance.
-                        CacheItem.UnsafeSetCreationTimestamp(time);
-                    }
-
                     // Serialization is required in any of these cases:
                     // - The CacheItem is mutable (the serialized bytes are the L1 and stampede storage, since each
                     //   read deserializes a defensive copy, and they double as the L2 payload).
