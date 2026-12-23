@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 extern alias Evaluation;
+using System;
+using System.Globalization;
 using Evaluation::Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.Quality;
 using Xunit;
@@ -10,6 +12,30 @@ namespace Microsoft.Extensions.AI.Evaluation.Tests;
 
 public class EvaluationMetricExtensionsTests
 {
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    public void FractionalScoreIsParsedIndependentlyOfTheCurrentCulture(string cultureName)
+    {
+        CultureInfo originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+
+        try
+        {
+            var metric = new NumericMetric("test");
+            var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, "<S0>thoughts</S0><S1>reason</S1><S2>4.5</S2>"));
+
+            Assert.True(metric.TryParseEvaluationResponseWithTags(response, TimeSpan.Zero));
+            Assert.Equal(4.5, metric.Value);
+            Assert.False(metric.InterpretScore().Failed);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
     [Fact]
     public void MetricWithNoScoreIsFailed()
     {
