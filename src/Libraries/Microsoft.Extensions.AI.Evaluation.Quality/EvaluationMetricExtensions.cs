@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Microsoft.Extensions.AI.Evaluation.Quality;
@@ -140,7 +141,7 @@ internal static class EvaluationMetricExtensions
         switch (metric)
         {
             case NumericMetric numericMetric:
-                if (double.TryParse(valueText, out double doubleValue))
+                if (double.TryParse(valueText, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double doubleValue))
                 {
                     numericMetric.Value = doubleValue;
                     return true;

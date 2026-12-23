@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -85,7 +86,7 @@ internal sealed partial class ContentSafetyService(ContentSafetyServiceConfigura
 
                 case JsonValueKind.String:
                     string stringValue = labelElement.GetString()!;
-                    if (double.TryParse(stringValue, out doubleValue))
+                    if (double.TryParse(stringValue, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out doubleValue))
                     {
                         metric = new NumericMetric(metricName, doubleValue, reason);
                     }
