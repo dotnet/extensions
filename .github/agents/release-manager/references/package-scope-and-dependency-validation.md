@@ -13,7 +13,7 @@ Monthly releases start with all releasable packages. Servicing releases start wi
 Preparation may use project metadata provisionally, but the official `PackageArtifacts` `.nuspec`
 files determine the final closure and published manifest.
 
-Pin each selected artifact's exact ID/version (including preview/template-specific versions), expected NuGet owner, path/hash, source SHA, AzDO/BAR IDs and nuspec repository commit. Monthly does **not** imply a uniform version: stable, preview and independently versioned templates may coexist. Require all selected nuspec repository commits to match the official build source SHA; investigate any mismatch. Exclude internal transport packages; a required internal dependency is a packaging blocker. Publish only individually approved manifest paths, never a wildcard directory.
+Pin each selected artifact's exact ID/version (including preview/template-specific versions), expected NuGet owner, path/hash, source SHA, AzDO/BAR IDs and nuspec repository commit. Monthly does **not** imply a uniform version: stable and preview packages may coexist. Require all selected nuspec repository commits to match the official build source SHA; investigate any mismatch. Exclude internal transport packages; a required internal dependency is a packaging blocker. Publish only individually approved manifest paths, never a wildcard directory.
 
 ## Upstream publication gate
 
