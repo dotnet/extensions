@@ -36,6 +36,20 @@ public class ResourceUtilizationHealthCheckOptions
     public ResourceUsageThresholds MemoryThresholds { get; set; } = new ResourceUsageThresholds();
 
     /// <summary>
+    /// Gets or sets thresholds for network usage (total TCP connections).
+    /// </summary>
+    /// <remarks>
+    /// The thresholds are compared against the number of TCP connections reported by the Resource Monitoring
+    /// library's <c>system.network.connections</c> instrument. Network usage is only evaluated when
+    /// <see cref="UseObservableResourceMonitoringInstruments"/> is <see langword="true"/>, because the obsolete
+    /// <see cref="Microsoft.Extensions.Diagnostics.ResourceMonitoring.IResourceMonitor"/> API does not provide
+    /// network data. The thresholds default to <see langword="null"/> and will not be reported as degraded or
+    /// unhealthy unless configured.
+    /// </remarks>
+    [ValidateObjectMembers]
+    public NetworkUsageThresholds NetworkThresholds { get; set; } = new NetworkUsageThresholds();
+
+    /// <summary>
     /// Gets or sets the time window used for calculating CPU and memory utilization averages.
     /// </summary>
     /// <value>
