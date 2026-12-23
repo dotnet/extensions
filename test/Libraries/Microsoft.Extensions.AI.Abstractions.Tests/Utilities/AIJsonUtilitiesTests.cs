@@ -1760,6 +1760,74 @@ public static partial class AIJsonUtilitiesTests
         AssertDeepEquals(expectedSchema, transformedSchema);
     }
 
+    [Theory]
+    [InlineData("$defs")]
+    [InlineData("definitions")]
+    public static void TransformJsonSchema_TransformsSchemaDefinitions(string keyword)
+    {
+        JsonElement schema = JsonDocument.Parse($$"""
+            {
+                "type": "object",
+                "properties": { "person": { "$ref": "#/{{keyword}}/Person" } },
+                "{{keyword}}": {
+                    "Person": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "address": { "$ref": "#/{{keyword}}/Address" }
+                        },
+                        "required": ["name"]
+                    },
+                    "Address": { "type": "object", "properties": { "extra": true } }
+                }
+            }
+            """).RootElement;
+
+        JsonElement expectedSchema = JsonDocument.Parse($$"""
+            {
+                "type": "object",
+                "properties": { "person": { "$ref": "#/{{keyword}}/Person" } },
+                "{{keyword}}": {
+                    "Person": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "address": { "$ref": "#/{{keyword}}/Address" }
+                        },
+                        "required": ["name", "address"],
+                        "additionalProperties": false
+                    },
+                    "Address": {
+                        "type": "object",
+                        "properties": { "extra": { } },
+                        "required": ["extra"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["person"],
+                "additionalProperties": false
+            }
+            """).RootElement;
+
+        List<string> paths = [];
+        AIJsonSchemaTransformOptions options = new()
+        {
+            ConvertBooleanSchemas = true,
+            DisallowAdditionalProperties = true,
+            RequireAllProperties = true,
+            TransformSchemaNode = (context, node) =>
+            {
+                paths.Add(string.Join("/", context.Path.ToArray()));
+                return node;
+            },
+        };
+
+        JsonElement transformedSchema = AIJsonUtilities.TransformSchema(schema, options);
+        AssertDeepEquals(expectedSchema, transformedSchema);
+        Assert.Contains($"{keyword}/Person/properties/name", paths);
+        Assert.Contains($"{keyword}/Address", paths);
+    }
+
     [Fact]
     public static void TransformJsonSchema_UseNullableKeyword()
     {
