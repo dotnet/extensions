@@ -101,6 +101,24 @@ public static partial class AIJsonUtilities
                     path?.RemoveAt(path.Count - 1);
                 }
 
+                // Traverse keywords that contain named schema definitions, which can be the target of a $ref
+                ReadOnlySpan<string> definitionKeywords = ["$defs", "definitions"];
+                foreach (string definitionKeyword in definitionKeywords)
+                {
+                    if (schemaObj.TryGetPropertyValue(definitionKeyword, out JsonNode? definitions) && definitions is JsonObject definitionsObj)
+                    {
+                        path?.Add(definitionKeyword);
+                        foreach (var definition in definitionsObj.ToArray())
+                        {
+                            path?.Add(definition.Key);
+                            definitionsObj[definition.Key] = TransformSchemaCore(definition.Value, transformOptions, path);
+                            path?.RemoveAt(path.Count - 1);
+                        }
+
+                        path?.RemoveAt(path.Count - 1);
+                    }
+                }
+
                 // Traverse keywords that contain arrays of schemas
                 ReadOnlySpan<string> combinatorKeywords = ["anyOf", "oneOf", "allOf"];
                 foreach (string combinatorKeyword in combinatorKeywords)
