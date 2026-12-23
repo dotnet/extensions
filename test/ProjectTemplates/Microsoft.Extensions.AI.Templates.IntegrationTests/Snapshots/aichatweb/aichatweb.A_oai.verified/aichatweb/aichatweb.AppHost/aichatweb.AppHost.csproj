@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" Version="{VERSION}" />
+    <PackageReference Include="YamlDotNet" Version="{VERSION}" />
   </ItemGroup>
 
   <ItemGroup>
