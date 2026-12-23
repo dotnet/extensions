@@ -59,6 +59,12 @@ public abstract class AIFunctionDeclaration : AITool
     /// <see cref="AIFunctionFactoryOptions.ExcludeResultSchema"/> to <see langword="true"/>.
     /// </para>
     /// <para>
+    /// With default result marshaling, properties that can be omitted by the configured serializer's null or default
+    /// value ignore conditions are not required in the generated return schema. Explicit schema transformations can
+    /// override this behavior. Custom contract modifiers that replace an ignore attribute's serialization predicate
+    /// may not be reflected in the schema.
+    /// </para>
+    /// <para>
     /// A <see langword="null"/> value typically reflects a function that doesn't specify a return schema,
     /// a function that returns <see cref="void"/>, <see cref="Task"/>, or <see cref="ValueTask"/>,
     /// or a function for which <see cref="AIFunctionFactoryOptions.ExcludeResultSchema"/> was set to <see langword="true"/>.
