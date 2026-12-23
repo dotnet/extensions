@@ -25,7 +25,6 @@
 
   <ItemGroup>
     <PackageReference Include="Polly.Extensions" />
-    <PackageReference Include="Polly.RateLimiting" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
   </ItemGroup>
