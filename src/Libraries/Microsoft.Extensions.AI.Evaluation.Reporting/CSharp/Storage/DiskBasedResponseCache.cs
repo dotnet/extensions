@@ -233,7 +233,11 @@ internal sealed partial class DiskBasedResponseCache : IDistributedCache
     internal static void ResetStorage(string storageRootPath)
     {
         string cacheRootPath = GetCacheRootPath(storageRootPath);
-        Directory.Delete(cacheRootPath, recursive: true);
+        if (Directory.Exists(cacheRootPath))
+        {
+            Directory.Delete(cacheRootPath, recursive: true);
+        }
+
         _ = Directory.CreateDirectory(cacheRootPath);
     }
 
@@ -251,6 +255,10 @@ internal sealed partial class DiskBasedResponseCache : IDistributedCache
         }
 
         string cacheRootPath = GetCacheRootPath(storageRootPath);
+        if (!Directory.Exists(cacheRootPath))
+        {
+            return;
+        }
 
         foreach (string scenarioPath in Directory.GetDirectories(cacheRootPath))
         {
