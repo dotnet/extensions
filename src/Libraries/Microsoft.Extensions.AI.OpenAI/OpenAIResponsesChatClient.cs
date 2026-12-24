@@ -39,6 +39,11 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     private const string ReasoningItemIdKey = "reasoningItemId";
     private const string FunctionCallNamespaceKey = "openai.functionCallNamespace";
 
+    // Tracks ResponseItem and AIContent instances returned when stored output is disabled (store=false).
+    // Keeping RawRepresentation populated preserves caller inspection of the SDK item while allowing
+    // ToOpenAIResponseItems to avoid replaying unstored item IDs that the service rejects with HTTP 404.
+    private static readonly ConditionalWeakTable<object, object?> _unstoredItems = new();
+
     // These delegate instances are used to call the internal overloads of CreateResponseAsync and CreateResponseStreamingAsync that accept
     // a RequestOptions. These should be replaced once a better way to pass RequestOptions is available.
 
@@ -117,7 +122,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             return FromOpenAIResponse(response, openAIOptions, openAIConversationId);
         }
 
-        foreach (var responseItem in ToOpenAIResponseItems(messages, options))
+        foreach (var responseItem in ToOpenAIResponseItems(messages, options, openAIOptions))
         {
             openAIOptions.InputItems.Add(responseItem);
         }
@@ -144,10 +149,12 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             finishReason = hasFunctionCall ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop;
         }
 
+        bool storedOutputDisabled = IsStoredOutputDisabled(openAIOptions, responseResult);
+
         // Convert and return the results.
         ChatResponse response = new()
         {
-            ConversationId = IsStoredOutputDisabled(openAIOptions, responseResult) ? null : (conversationId ?? responseResult.Id),
+            ConversationId = storedOutputDisabled ? null : (conversationId ?? responseResult.Id),
             CreatedAt = responseResult.CreatedAt,
             ContinuationToken = CreateContinuationToken(responseResult),
             FinishReason = finishReason,
@@ -169,7 +176,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
 
         if (responseResult.OutputItems is not null)
         {
-            response.Messages = [.. ToChatMessages(responseResult.OutputItems, openAIOptions)];
+            response.Messages = [.. ToChatMessages(responseResult.OutputItems, openAIOptions, storedOutputDisabled)];
 
             if (response.Messages.LastOrDefault() is { } lastMessage && responseResult.Error is { } error)
             {
@@ -190,8 +197,12 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         return response;
     }
 
-    internal static IEnumerable<ChatMessage> ToChatMessages(IEnumerable<ResponseItem> items, CreateResponseOptions? options = null)
+    internal static IEnumerable<ChatMessage> ToChatMessages(
+        IEnumerable<ResponseItem> items,
+        CreateResponseOptions? options = null,
+        bool storedOutputDisabled = false)
     {
+        storedOutputDisabled |= options?.StoredOutputEnabled is false;
         ChatMessage? message = null;
         Dictionary<string, ToolApprovalRequestContent>? mcpApprovalRequests = null;
 
@@ -215,7 +226,18 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     break;
 
                 case ReasoningResponseItem reasoningItem:
-                    message.Contents.Add(CreateReasoningContent(reasoningItem.GetSummaryText(), reasoningItem.EncryptedContent, reasoningItem.Id, outputItem));
+                    TextReasoningContent reasoningContent = CreateReasoningContent(reasoningItem.GetSummaryText(), reasoningItem.EncryptedContent, reasoningItem.Id, outputItem);
+                    if (storedOutputDisabled)
+                    {
+                        MarkUnstored(reasoningItem);
+                        MarkUnstored(reasoningContent);
+                        if (reasoningItem.Id is not null)
+                        {
+                            MarkUnstored(reasoningItem.Id);
+                        }
+                    }
+
+                    message.Contents.Add(reasoningContent);
                     break;
 
                 case FunctionCallResponseItem functionCall:
@@ -277,7 +299,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     break;
 
                 case ImageGenerationCallResponseItem imageGenItem:
-                    AddImageGenerationContents(imageGenItem, options, message.Contents);
+                    AddImageGenerationContents(imageGenItem, options, storedOutputDisabled, message.Contents);
                     break;
 
                 case WebSearchCallResponseItem wscri:
@@ -347,7 +369,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         ResponsesClientContinuationToken? token = GetContinuationToken(messages, options);
         if (token is null)
         {
-            foreach (var responseItem in ToOpenAIResponseItems(messages, options))
+            foreach (var responseItem in ToOpenAIResponseItems(messages, options, openAIOptions))
             {
                 openAIOptions.InputItems.Add(responseItem);
             }
@@ -416,6 +438,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         string? systemFingerprint = null;
         ResponseStatus? latestResponseStatus = null;
         Dictionary<string, ToolApprovalRequestContent>? mcpApprovalRequests = null;
+        List<object>? potentiallyStoredItems = null;
 
         UpdateConversationId(resumeResponseId);
 
@@ -523,11 +546,19 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     break;
 
                 case StreamingResponseReasoningSummaryTextDeltaUpdate reasoningSummaryTextDeltaUpdate:
-                    yield return CreateUpdate(CreateReasoningContent(reasoningSummaryTextDeltaUpdate.Delta, protectedData: null, reasoningSummaryTextDeltaUpdate.ItemId));
+                    yield return CreateUpdate(TrackStreamingReasoning(
+                        CreateReasoningContent(reasoningSummaryTextDeltaUpdate.Delta, protectedData: null, reasoningSummaryTextDeltaUpdate.ItemId),
+                        reasoningSummaryTextDeltaUpdate.ItemId,
+                        storedOutputDisabled,
+                        ref potentiallyStoredItems));
                     break;
 
                 case StreamingResponseReasoningTextDeltaUpdate reasoningTextDeltaUpdate:
-                    yield return CreateUpdate(CreateReasoningContent(reasoningTextDeltaUpdate.Delta, protectedData: null, reasoningTextDeltaUpdate.ItemId));
+                    yield return CreateUpdate(TrackStreamingReasoning(
+                        CreateReasoningContent(reasoningTextDeltaUpdate.Delta, protectedData: null, reasoningTextDeltaUpdate.ItemId),
+                        reasoningTextDeltaUpdate.ItemId,
+                        storedOutputDisabled,
+                        ref potentiallyStoredItems));
                     break;
 
                 case StreamingResponseImageGenerationCallInProgressUpdate imageGenInProgress:
@@ -657,7 +688,12 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                         // results with this one, since they share the same CallId. This mirrors the non-streaming path,
                         // which produces a result for every ImageGenerationCallResponseItem.
                         case ImageGenerationCallResponseItem imageGenItem:
-                            yield return CreateUpdate(CreateImageGenerationResultContent(imageGenItem, options));
+                            if (!storedOutputDisabled)
+                            {
+                                (potentiallyStoredItems ??= []).Add(imageGenItem);
+                            }
+
+                            yield return CreateUpdate(CreateImageGenerationResultContent(imageGenItem, options, storedOutputDisabled));
                             break;
 
                         // For ResponseItems where we've already yielded partial deltas for the whole content,
@@ -752,6 +788,15 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             if (storedOutputDisabled)
             {
                 conversationId = null;
+                if (potentiallyStoredItems is not null)
+                {
+                    foreach (object item in potentiallyStoredItems)
+                    {
+                        MarkUnstored(item);
+                    }
+
+                    potentiallyStoredItems = null;
+                }
             }
             else
             {
@@ -1378,17 +1423,50 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     }
 
     /// <summary>Convert a sequence of <see cref="ChatMessage"/>s to <see cref="ResponseItem"/>s.</summary>
-    internal static IEnumerable<ResponseItem> ToOpenAIResponseItems(IEnumerable<ChatMessage> inputs, ChatOptions? options)
+    internal static IEnumerable<ResponseItem> ToOpenAIResponseItems(
+        IEnumerable<ChatMessage> inputs,
+        ChatOptions? options,
+        CreateResponseOptions? createResponseOptions = null,
+        bool forInput = true)
     {
         _ = options; // currently unused
 
         Dictionary<string, McpServerToolCallContent>? idToContentMapping = null;
+        List<ReasoningResponseItem>? pendingReasoning = null;
+        HashSet<string>? pendingToolCallIds = null;
+        List<ResponseContentPart>? deferredImageParts = null;
+        bool awaitingImageGenResult = false;
 
         foreach (ChatMessage input in inputs)
         {
             if (input.Role == ChatRole.System ||
                 input.Role == OpenAIClientExtensions.ChatRoleDeveloper)
             {
+                pendingToolCallIds?.Clear();
+                if (deferredImageParts is not null)
+                {
+                    yield return ResponseItem.CreateUserMessageItem(deferredImageParts);
+                    deferredImageParts = null;
+                }
+
+                if (awaitingImageGenResult)
+                {
+                    pendingReasoning?.Clear();
+                    awaitingImageGenResult = false;
+                }
+                else if (pendingReasoning is { Count: > 0 })
+                {
+                    foreach (ReasoningResponseItem r in pendingReasoning)
+                    {
+                        if (CanFlushDanglingReasoning(r, createResponseOptions, forInput))
+                        {
+                            yield return r;
+                        }
+                    }
+
+                    pendingReasoning.Clear();
+                }
+
                 string text = input.Text;
                 if (!string.IsNullOrWhiteSpace(text))
                 {
@@ -1406,14 +1484,52 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                 // In order to preserve ordering, we yield ResponseItems as we find them, grouping ResponseContentParts between those yielded
                 // items together into their own yielded item.
 
+                pendingToolCallIds?.Clear();
+                if (deferredImageParts is not null)
+                {
+                    yield return ResponseItem.CreateUserMessageItem(deferredImageParts);
+                    deferredImageParts = null;
+                }
+
+                if (awaitingImageGenResult)
+                {
+                    pendingReasoning?.Clear();
+                    awaitingImageGenResult = false;
+                }
+
                 List<ResponseContentPart>? parts = null;
                 bool responseItemYielded = false;
 
                 foreach (AIContent item in input.Contents)
                 {
+                    if (forInput && item is ImageGenerationToolResultContent userPreview && IsPartialImageGenerationPreview(userPreview))
+                    {
+                        continue;
+                    }
+
+                    if (item is ImageGenerationToolResultContent elidedUserImg &&
+                        !ShouldReplayAsImageGenerationCall(elidedUserImg, createResponseOptions, forInput, out _))
+                    {
+                        pendingReasoning?.Clear();
+                    }
+                    else if (pendingReasoning is { Count: > 0 })
+                    {
+                        foreach (ReasoningResponseItem r in pendingReasoning)
+                        {
+                            if (CanFlushDanglingReasoning(r, createResponseOptions, forInput))
+                            {
+                                yield return r;
+                            }
+                        }
+
+                        pendingReasoning.Clear();
+                    }
+
                     // Items that directly map to a ResponseItem.
                     ResponseItem? directItem = item switch
                     {
+                        ImageGenerationToolResultContent imageGenResult =>
+                            ShouldReplayAsImageGenerationCall(imageGenResult, createResponseOptions, forInput, out var rawImageGen) ? rawImageGen : null,
                         { RawRepresentation: ResponseItem rawRep } => rawRep,
                         ToolApprovalResponseContent { ToolCall: McpServerToolCallContent } toolResp => ResponseItem.CreateMcpApprovalResponseItem(toolResp.RequestId, toolResp.Approved),
                         _ => null
@@ -1429,6 +1545,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                         }
 
                         // Now yield the directly mapped item.
+                        RecordPendingToolCall(directItem, ref pendingToolCallIds);
                         yield return directItem;
 
                         responseItemYielded = true;
@@ -1436,44 +1553,20 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     }
 
                     // Items that map into ResponseContentParts and are grouped.
-                    switch (item)
+                    AddUserContentPart(item, ref parts, forInput);
+                }
+
+                if (pendingReasoning is { Count: > 0 })
+                {
+                    foreach (ReasoningResponseItem r in pendingReasoning)
                     {
-                        case AIContent when item.RawRepresentation is ResponseContentPart rawRep:
-                            (parts ??= []).Add(rawRep);
-                            break;
-
-                        case TextContent textContent:
-                            (parts ??= []).Add(ResponseContentPart.CreateInputTextPart(textContent.Text));
-                            break;
-
-                        case UriContent uriContent when uriContent.HasTopLevelMediaType("image"):
-                            (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(uriContent.Uri, GetImageDetail(item)));
-                            break;
-
-                        case UriContent uriContent when uriContent.MediaType.StartsWith("application/pdf", StringComparison.OrdinalIgnoreCase):
-                            (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(uriContent.Uri));
-                            break;
-
-                        case DataContent dataContent when dataContent.HasTopLevelMediaType("image"):
-                            (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(BinaryData.FromBytes(dataContent.Data, dataContent.MediaType), GetImageDetail(item)));
-                            break;
-
-                        case DataContent dataContent when dataContent.MediaType.StartsWith("application/pdf", StringComparison.OrdinalIgnoreCase):
-                            (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(BinaryData.FromBytes(dataContent.Data, dataContent.MediaType), dataContent.MediaType, dataContent.Name ?? $"{Guid.NewGuid():N}.pdf"));
-                            break;
-
-                        case HostedFileContent fileContent when fileContent.HasTopLevelMediaType("image"):
-                            (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(fileContent.FileId, GetImageDetail(item)));
-                            break;
-
-                        case HostedFileContent fileContent:
-                            (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(fileContent.FileId));
-                            break;
-
-                        case ErrorContent errorContent when errorContent.ErrorCode == nameof(ResponseContentPartKind.Refusal):
-                            (parts ??= []).Add(ResponseContentPart.CreateRefusalPart(errorContent.Message));
-                            break;
+                        if (CanFlushDanglingReasoning(r, createResponseOptions, forInput))
+                        {
+                            yield return r;
+                        }
                     }
+
+                    pendingReasoning.Clear();
                 }
 
                 // If we haven't accumulated any parts nor have we yielded any items, manufacture an empty input text part
@@ -1499,130 +1592,70 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
             {
                 foreach (AIContent item in input.Contents)
                 {
-                    switch (item)
+                    if (item is ImageGenerationToolResultContent imageGenResult)
                     {
-                        case AIContent when item.RawRepresentation is ResponseItem rawRep:
-                            yield return rawRep;
-                            break;
+                        if (forInput && IsPartialImageGenerationPreview(imageGenResult))
+                        {
+                            continue;
+                        }
 
-                        case ToolApprovalResponseContent toolResp when toolResp.ToolCall is McpServerToolCallContent:
-                            yield return ResponseItem.CreateMcpApprovalResponseItem(toolResp.RequestId, toolResp.Approved);
-                            break;
-
-                        case FunctionResultContent resultContent:
-                            static FunctionCallOutputResponseItem SerializeAIContent(string callId, IEnumerable<AIContent> contents)
+                        awaitingImageGenResult = false;
+                        if (ShouldReplayAsImageGenerationCall(imageGenResult, createResponseOptions, forInput, out var rawToolImageGen))
+                        {
+                            if (pendingReasoning is { Count: > 0 })
                             {
-                                List<FunctionToolCallOutputElement> elements = [];
-
-                                foreach (var content in contents)
+                                foreach (ReasoningResponseItem r in pendingReasoning)
                                 {
-                                    switch (content)
-                                    {
-                                        case TextContent tc:
-                                            elements.Add(new()
-                                            {
-                                                Type = "input_text",
-                                                Text = tc.Text
-                                            });
-                                            break;
-
-                                        case DataContent dc when dc.HasTopLevelMediaType("image"):
-                                            elements.Add(new()
-                                            {
-                                                Type = "input_image",
-                                                ImageUrl = dc.Uri
-                                            });
-                                            break;
-
-                                        case DataContent dc:
-                                            elements.Add(new()
-                                            {
-                                                Type = "input_file",
-                                                FileData = dc.Uri, // contrary to the docs, file_data is expected to be a data URI, not just the base64 portion
-                                                FileName = dc.Name ?? $"file_{Guid.NewGuid():N}", // contrary to the docs, file_name is required
-                                            });
-                                            break;
-
-                                        case UriContent uc when uc.HasTopLevelMediaType("image"):
-                                            elements.Add(new()
-                                            {
-                                                Type = "input_image",
-                                                ImageUrl = uc.Uri.AbsoluteUri,
-                                            });
-                                            break;
-
-                                        case UriContent uc:
-                                            elements.Add(new()
-                                            {
-                                                Type = "input_file",
-                                                FileUrl = uc.Uri.AbsoluteUri,
-                                            });
-                                            break;
-
-                                        case HostedFileContent fc:
-                                            elements.Add(new()
-                                            {
-                                                Type = fc.HasTopLevelMediaType("image") ? "input_image" : "input_file",
-                                                FileId = fc.FileId,
-                                                FileName = fc.Name,
-                                            });
-                                            break;
-
-                                        default:
-                                            // Fallback to serializing and storing the resulting JSON as text.
-                                            try
-                                            {
-                                                elements.Add(new()
-                                                {
-                                                    Type = "input_text",
-                                                    Text = JsonSerializer.Serialize(content, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object))),
-                                                });
-                                            }
-                                            catch (NotSupportedException)
-                                            {
-                                                // If the type can't be serialized, skip it.
-                                            }
-                                            break;
-                                    }
+                                    yield return r;
                                 }
 
-                                FunctionCallOutputResponseItem outputItem = new(callId, string.Empty);
-                                if (elements.Count > 0)
-                                {
-                                    outputItem.Patch.Set("$.output"u8, JsonSerializer.SerializeToUtf8Bytes(elements, OpenAIJsonContext.Default.ListFunctionToolCallOutputElement).AsSpan());
-                                }
-
-                                return outputItem;
+                                pendingReasoning.Clear();
                             }
 
-                            switch (resultContent.Result)
+                            yield return rawToolImageGen;
+                        }
+                        else if (forInput)
+                        {
+                            pendingReasoning?.Clear();
+                            List<ResponseContentPart>? toolImageParts = null;
+                            AddImageGenerationInputParts(imageGenResult, ref toolImageParts);
+                            if (TakeOrDeferImageMessage(ref toolImageParts, pendingToolCallIds, ref deferredImageParts) is { } toolImgMsg)
                             {
-                                case AIContent ac:
-                                    yield return SerializeAIContent(resultContent.CallId, [ac]);
-                                    break;
-
-                                case IEnumerable<AIContent> items:
-                                    yield return SerializeAIContent(resultContent.CallId, items);
-                                    break;
-
-                                default:
-                                    string? result = resultContent.Result as string;
-                                    if (result is null && resultContent.Result is { } resultObj)
-                                    {
-                                        try
-                                        {
-                                            result = JsonSerializer.Serialize(resultContent.Result, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object)));
-                                        }
-                                        catch (NotSupportedException)
-                                        {
-                                            // If the type can't be serialized, skip it.
-                                        }
-                                    }
-
-                                    yield return ResponseItem.CreateFunctionCallOutputItem(resultContent.CallId, result ?? string.Empty);
-                                    break;
+                                yield return toolImgMsg;
                             }
-                            break;
+                        }
+
+                        continue;
+                    }
+
+                    if (awaitingImageGenResult)
+                    {
+                        pendingReasoning?.Clear();
+                        awaitingImageGenResult = false;
+                    }
+                    else if (pendingReasoning is { Count: > 0 })
+                    {
+                        foreach (ReasoningResponseItem r in pendingReasoning)
+                        {
+                            if (CanFlushDanglingReasoning(r, createResponseOptions, forInput))
+                            {
+                                yield return r;
+                            }
+                        }
+
+                        pendingReasoning.Clear();
+                    }
+
+                    if (MapToolContentItem(item) is { } yieldedToolItem)
+                    {
+                        RecordPendingToolCall(yieldedToolItem, ref pendingToolCallIds);
+                        yield return yieldedToolItem;
+
+                        if (deferredImageParts is not null && pendingToolCallIds is not { Count: > 0 })
+                        {
+                            yield return ResponseItem.CreateUserMessageItem(deferredImageParts);
+                            deferredImageParts = null;
+                        }
                     }
                 }
 
@@ -1631,89 +1664,147 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
 
             if (input.Role == ChatRole.Assistant)
             {
+                List<ResponseContentPart>? generatedImageParts = null;
+
                 foreach (AIContent item in input.Contents)
                 {
                     switch (item)
                     {
-                        case AIContent when item.RawRepresentation is ResponseItem rawRep:
-                            yield return rawRep;
+                        case ImageGenerationToolCallContent:
+                            awaitingImageGenResult = true;
                             break;
 
-                        case TextContent textContent:
-                            yield return ResponseItem.CreateAssistantMessageItem(textContent.Text);
-                            break;
-
-                        case TextReasoningContent reasoningContent:
-                            ReasoningResponseItem reasoningResponseItem = new(reasoningContent.Text)
+                        case ImageGenerationToolResultContent imageGenResult:
+                            if (forInput && IsPartialImageGenerationPreview(imageGenResult))
                             {
-                                EncryptedContent = reasoningContent.ProtectedData,
-                            };
-
-                            // Restore the reasoning item's id (stashed in AdditionalProperties on the way in)
-                            // so that encrypted reasoning roundtrips in stateless (store=false) scenarios,
-                            // where the service rejects a reasoning item that is missing its id. The value may
-                            // be a string (in-process) or a JsonElement (after the history has been serialized
-                            // and rehydrated, e.g. a persisted human-in-the-loop approval session).
-                            if (reasoningContent.AdditionalProperties?.TryGetValue(ReasoningItemIdKey, out object? reasoningItemIdValue) is true)
-                            {
-                                string? reasoningItemId =
-                                    reasoningItemIdValue as string ??
-                                    (reasoningItemIdValue is JsonElement { ValueKind: JsonValueKind.String } jsonElement ? jsonElement.GetString() : null);
-
-                                if (!string.IsNullOrEmpty(reasoningItemId))
-                                {
-                                    reasoningResponseItem.Id = reasoningItemId;
-                                }
+                                break;
                             }
 
-                            yield return reasoningResponseItem;
+                            awaitingImageGenResult = false;
+                            if (ShouldReplayAsImageGenerationCall(imageGenResult, createResponseOptions, forInput, out var rawAssistantImageGen))
+                            {
+                                if (TakeOrDeferImageMessage(ref generatedImageParts, pendingToolCallIds, ref deferredImageParts) is { } preImgMsg)
+                                {
+                                    yield return preImgMsg;
+                                }
+
+                                if (pendingReasoning is { Count: > 0 })
+                                {
+                                    foreach (ReasoningResponseItem r in pendingReasoning)
+                                    {
+                                        yield return r;
+                                    }
+
+                                    pendingReasoning.Clear();
+                                }
+
+                                yield return rawAssistantImageGen;
+                            }
+                            else if (forInput)
+                            {
+                                // Drop any buffered reasoning items that directly preceded this elided image_generation_call,
+                                // as replaying them without their paired output item fails Responses API validation with HTTP 400.
+                                pendingReasoning?.Clear();
+                                AddImageGenerationInputParts(imageGenResult, ref generatedImageParts);
+                            }
+
                             break;
 
-                        case McpServerToolCallContent mstcc:
-                            (idToContentMapping ??= [])[mstcc.CallId] = mstcc;
-                            break;
+                        case AIContent when item.RawRepresentation is ReasoningResponseItem rawReasoning:
+                            if (awaitingImageGenResult)
+                            {
+                                pendingReasoning?.Clear();
+                                awaitingImageGenResult = false;
+                            }
+
+                            if (TakeOrDeferImageMessage(ref generatedImageParts, pendingToolCallIds, ref deferredImageParts) is { } preRawReasonImg)
+                            {
+                                yield return preRawReasonImg;
+                            }
+
+                            if (!ShouldSkipUnstoredReasoning(rawReasoning, createResponseOptions, forInput, item))
+                            {
+                                (pendingReasoning ??= []).Add(rawReasoning);
+                            }
 
                         case FunctionCallContent callContent:
                             yield return ToFunctionCallResponseItem(callContent);
                             break;
 
-                        case ToolApprovalRequestContent toolReq when toolReq.ToolCall is McpServerToolCallContent mcpToolCall:
-                            yield return ResponseItem.CreateMcpApprovalRequestItem(
-                                toolReq.RequestId,
-                                mcpToolCall.ServerName,
-                                mcpToolCall.Name,
-                                BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
-                                    mcpToolCall.Arguments!,
-                                    AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+                        case TextReasoningContent reasoningContent:
+                            if (awaitingImageGenResult)
+                            {
+                                pendingReasoning?.Clear();
+                                awaitingImageGenResult = false;
+                            }
+
+                            if (TakeOrDeferImageMessage(ref generatedImageParts, pendingToolCallIds, ref deferredImageParts) is { } preReasonImg)
+                            {
+                                yield return preReasonImg;
+                            }
+
+                            ReasoningResponseItem reasoningResponseItem = CreateReasoningResponseItem(reasoningContent);
+                            if (!ShouldSkipUnstoredReasoning(reasoningResponseItem, createResponseOptions, forInput, reasoningContent))
+                            {
+                                (pendingReasoning ??= []).Add(reasoningResponseItem);
+                            }
+
                             break;
 
-                        case McpServerToolResultContent mstrc:
-                            if (idToContentMapping?.TryGetValue(mstrc.CallId, out McpServerToolCallContent? associatedCall) is true)
+                        default:
+                            if (MapAssistantContentItem(item, ref idToContentMapping) is { } assistantItem)
                             {
-                                _ = idToContentMapping.Remove(mstrc.CallId);
-                                McpToolCallItem mtci = ResponseItem.CreateMcpToolCallItem(
-                                    associatedCall.ServerName,
-                                    associatedCall.Name,
-                                    BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
-                                        associatedCall.Arguments!,
-                                        AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
-                                if (mstrc.Outputs?.OfType<ErrorContent>().FirstOrDefault() is ErrorContent errorContent)
+                                if (awaitingImageGenResult)
                                 {
-                                    mtci.Error = BinaryData.FromString(errorContent.Message);
-                                }
-                                else
-                                {
-                                    mtci.ToolOutput = string.Concat(mstrc.Outputs?.OfType<TextContent>() ?? []);
+                                    pendingReasoning?.Clear();
+                                    awaitingImageGenResult = false;
                                 }
 
-                                yield return mtci;
+                                if (TakeOrDeferImageMessage(ref generatedImageParts, pendingToolCallIds, ref deferredImageParts) is { } preAsstImg)
+                                {
+                                    yield return preAsstImg;
+                                }
+
+                                if (pendingReasoning is { Count: > 0 })
+                                {
+                                    foreach (ReasoningResponseItem r in pendingReasoning)
+                                    {
+                                        yield return r;
+                                    }
+
+                                    pendingReasoning.Clear();
+                                }
+
+                                RecordPendingToolCall(assistantItem, ref pendingToolCallIds);
+                                yield return assistantItem;
                             }
 
                             break;
                     }
                 }
 
+                if (TakeOrDeferImageMessage(ref generatedImageParts, pendingToolCallIds, ref deferredImageParts) is { } trailingImgMsg)
+                {
+                    yield return trailingImgMsg;
+                }
+
                 continue;
+            }
+        }
+
+        if (deferredImageParts is not null)
+        {
+            yield return ResponseItem.CreateUserMessageItem(deferredImageParts);
+        }
+
+        if (pendingReasoning is { Count: > 0 } && !awaitingImageGenResult)
+        {
+            foreach (ReasoningResponseItem r in pendingReasoning)
+            {
+                if (CanFlushDanglingReasoning(r, createResponseOptions, forInput))
+                {
+                    yield return r;
+                }
             }
         }
     }
@@ -2055,22 +2146,454 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         }
     }
 
-    private static void AddImageGenerationContents(ImageGenerationCallResponseItem outputItem, CreateResponseOptions? options, IList<AIContent> contents)
+    private static void AddImageGenerationContents(
+        ImageGenerationCallResponseItem outputItem,
+        CreateResponseOptions? options,
+        bool storedOutputDisabled,
+        IList<AIContent> contents)
     {
         contents.Add(new ImageGenerationToolCallContent(outputItem.Id));
-        contents.Add(CreateImageGenerationResultContent(outputItem, options));
+        contents.Add(CreateImageGenerationResultContent(outputItem, options, storedOutputDisabled));
     }
 
-    private static ImageGenerationToolResultContent CreateImageGenerationResultContent(ImageGenerationCallResponseItem outputItem, CreateResponseOptions? options)
+    private static ImageGenerationToolResultContent CreateImageGenerationResultContent(
+        ImageGenerationCallResponseItem outputItem,
+        CreateResponseOptions? options,
+        bool storedOutputDisabled = false)
     {
-        var imageGenTool = options?.Tools.OfType<ImageGenerationTool>().FirstOrDefault();
-        string outputFormat = imageGenTool?.OutputFileFormat?.ToString() ?? "png";
+        if (storedOutputDisabled)
+        {
+            MarkUnstored(outputItem);
+        }
+
+        string mediaType = GetImageGenerationMediaType(outputItem, options);
 
         return new ImageGenerationToolResultContent(outputItem.Id)
         {
             RawRepresentation = outputItem,
-            Outputs = [new DataContent(outputItem.ImageResultBytes, $"image/{outputFormat}")]
+            Outputs = [new DataContent(outputItem.ImageResultBytes, mediaType)]
         };
+    }
+
+    private static void MarkUnstored(object item) =>
+        _ = _unstoredItems.GetValue(item, static _ => null);
+
+    private static TextReasoningContent TrackStreamingReasoning(
+        TextReasoningContent content,
+        string? itemId,
+        bool storedOutputDisabled,
+        ref List<object>? potentiallyStoredItems)
+    {
+        if (storedOutputDisabled)
+        {
+            MarkUnstored(content);
+            if (itemId is not null)
+            {
+                MarkUnstored(itemId);
+            }
+        }
+        else
+        {
+            (potentiallyStoredItems ??= []).Add(content);
+            if (itemId is not null)
+            {
+                potentiallyStoredItems.Add(itemId);
+            }
+        }
+
+        return content;
+    }
+
+    private static MessageResponseItem? TakeOrDeferImageMessage(
+        ref List<ResponseContentPart>? imageParts,
+        HashSet<string>? pendingToolCallIds,
+        ref List<ResponseContentPart>? deferredImageParts)
+    {
+        if (imageParts is null)
+        {
+            return null;
+        }
+
+        List<ResponseContentPart> parts = imageParts;
+        imageParts = null;
+
+        if (pendingToolCallIds is { Count: > 0 })
+        {
+            (deferredImageParts ??= []).AddRange(parts);
+            return null;
+        }
+
+        return ResponseItem.CreateUserMessageItem(parts);
+    }
+
+    private static void AddUserContentPart(AIContent item, ref List<ResponseContentPart>? parts, bool forInput)
+    {
+        switch (item)
+        {
+            case ImageGenerationToolResultContent imageGenResult when forInput:
+                AddImageGenerationInputParts(imageGenResult, ref parts);
+                break;
+
+            case AIContent when item.RawRepresentation is ResponseContentPart rawRep:
+                (parts ??= []).Add(rawRep);
+                break;
+
+            case TextContent textContent:
+                (parts ??= []).Add(ResponseContentPart.CreateInputTextPart(textContent.Text));
+                break;
+
+            case UriContent uriContent when uriContent.HasTopLevelMediaType("image"):
+                (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(uriContent.Uri, GetImageDetail(item)));
+                break;
+
+            case UriContent uriContent when uriContent.MediaType.StartsWith("application/pdf", StringComparison.OrdinalIgnoreCase):
+                (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(uriContent.Uri));
+                break;
+
+            case DataContent dataContent when dataContent.HasTopLevelMediaType("image"):
+                (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(BinaryData.FromBytes(dataContent.Data, dataContent.MediaType), GetImageDetail(item)));
+                break;
+
+            case DataContent dataContent when dataContent.MediaType.StartsWith("application/pdf", StringComparison.OrdinalIgnoreCase):
+                (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(BinaryData.FromBytes(dataContent.Data, dataContent.MediaType), dataContent.MediaType, dataContent.Name ?? $"{Guid.NewGuid():N}.pdf"));
+                break;
+
+            case HostedFileContent fileContent when fileContent.HasTopLevelMediaType("image"):
+                (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(fileContent.FileId, GetImageDetail(item)));
+                break;
+
+            case HostedFileContent fileContent:
+                (parts ??= []).Add(ResponseContentPart.CreateInputFilePart(fileContent.FileId));
+                break;
+
+            case ErrorContent errorContent when errorContent.ErrorCode == nameof(ResponseContentPartKind.Refusal):
+                (parts ??= []).Add(ResponseContentPart.CreateRefusalPart(errorContent.Message));
+                break;
+        }
+    }
+
+    private static ResponseItem? MapToolContentItem(AIContent item)
+    {
+        switch (item)
+        {
+            case AIContent when item.RawRepresentation is ResponseItem rawRep:
+                return rawRep;
+
+            case ToolApprovalResponseContent toolResp when toolResp.ToolCall is McpServerToolCallContent:
+                return ResponseItem.CreateMcpApprovalResponseItem(toolResp.RequestId, toolResp.Approved);
+
+            case FunctionResultContent resultContent:
+                switch (resultContent.Result)
+                {
+                    case AIContent ac:
+                        return SerializeFunctionResultContent(resultContent.CallId, [ac]);
+
+                    case IEnumerable<AIContent> items:
+                        return SerializeFunctionResultContent(resultContent.CallId, items);
+
+                    default:
+                        string? result = resultContent.Result as string;
+                        if (result is null && resultContent.Result is { } resultObj)
+                        {
+                            try
+                            {
+                                result = JsonSerializer.Serialize(resultObj, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object)));
+                            }
+                            catch (NotSupportedException)
+                            {
+                                // If the type can't be serialized, skip it.
+                            }
+                        }
+
+                        return ResponseItem.CreateFunctionCallOutputItem(resultContent.CallId, result ?? string.Empty);
+                }
+
+            default:
+                return null;
+        }
+    }
+
+    private static FunctionCallOutputResponseItem SerializeFunctionResultContent(string callId, IEnumerable<AIContent> contents)
+    {
+        List<FunctionToolCallOutputElement> elements = [];
+
+        foreach (var content in contents)
+        {
+            switch (content)
+            {
+                case TextContent tc:
+                    elements.Add(new() { Type = "input_text", Text = tc.Text });
+                    break;
+
+                case DataContent dc when dc.HasTopLevelMediaType("image"):
+                    elements.Add(new() { Type = "input_image", ImageUrl = dc.Uri });
+                    break;
+
+                case DataContent dc:
+                    elements.Add(new()
+                    {
+                        Type = "input_file",
+                        FileData = dc.Uri, // contrary to the docs, file_data is expected to be a data URI, not just the base64 portion
+                        FileName = dc.Name ?? $"file_{Guid.NewGuid():N}", // contrary to the docs, file_name is required
+                    });
+                    break;
+
+                case UriContent uc when uc.HasTopLevelMediaType("image"):
+                    elements.Add(new() { Type = "input_image", ImageUrl = uc.Uri.AbsoluteUri });
+                    break;
+
+                case UriContent uc:
+                    elements.Add(new() { Type = "input_file", FileUrl = uc.Uri.AbsoluteUri });
+                    break;
+
+                case HostedFileContent fc:
+                    elements.Add(new()
+                    {
+                        Type = fc.HasTopLevelMediaType("image") ? "input_image" : "input_file",
+                        FileId = fc.FileId,
+                        FileName = fc.Name,
+                    });
+                    break;
+
+                default:
+                    try
+                    {
+                        elements.Add(new()
+                        {
+                            Type = "input_text",
+                            Text = JsonSerializer.Serialize(content, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object))),
+                        });
+                    }
+                    catch (NotSupportedException)
+                    {
+                        // If the type can't be serialized, skip it.
+                    }
+
+                    break;
+            }
+        }
+
+        FunctionCallOutputResponseItem outputItem = new(callId, string.Empty);
+        if (elements.Count > 0)
+        {
+            outputItem.Patch.Set("$.output"u8, JsonSerializer.SerializeToUtf8Bytes(elements, OpenAIJsonContext.Default.ListFunctionToolCallOutputElement).AsSpan());
+        }
+
+        return outputItem;
+    }
+
+    private static void RecordPendingToolCall(ResponseItem item, ref HashSet<string>? pendingToolCallIds)
+    {
+        switch (item)
+        {
+            case FunctionCallResponseItem fc when !string.IsNullOrEmpty(fc.CallId):
+                _ = (pendingToolCallIds ??= new(StringComparer.Ordinal)).Add(fc.CallId);
+                break;
+
+            case McpToolCallApprovalRequestItem mcpr when !string.IsNullOrEmpty(mcpr.Id):
+                _ = (pendingToolCallIds ??= new(StringComparer.Ordinal)).Add(mcpr.Id);
+                break;
+
+            case FunctionCallOutputResponseItem fco when !string.IsNullOrEmpty(fco.CallId):
+                _ = pendingToolCallIds?.Remove(fco.CallId);
+                break;
+
+            case McpToolCallApprovalResponseItem mcpa when !string.IsNullOrEmpty(mcpa.ApprovalRequestId):
+                _ = pendingToolCallIds?.Remove(mcpa.ApprovalRequestId);
+                break;
+        }
+    }
+
+    private static bool CanFlushDanglingReasoning(
+        ReasoningResponseItem reasoningItem,
+        CreateResponseOptions? createResponseOptions,
+        bool forInput) =>
+        !forInput ||
+        (createResponseOptions is null &&
+         string.IsNullOrEmpty(reasoningItem.Id) &&
+         string.IsNullOrEmpty(reasoningItem.EncryptedContent));
+
+    private static bool IsPartialImageGenerationPreview(ImageGenerationToolResultContent imageGenResult) =>
+        imageGenResult.RawRepresentation is StreamingResponseImageGenerationCallPartialImageUpdate ||
+        (imageGenResult.Outputs is { Count: > 0 } outputs &&
+         outputs.All(static o => o.AdditionalProperties?.ContainsKey(nameof(StreamingResponseImageGenerationCallPartialImageUpdate.PartialImageIndex)) is true));
+
+#pragma warning disable SCME0001 // JsonPatch is experimental
+    private static string GetImageGenerationMediaType(ImageGenerationCallResponseItem? outputItem, CreateResponseOptions? options)
+    {
+        string? format = outputItem is not null && outputItem.Patch.TryGetValue("$.output_format"u8, out string? itemFormat) ? itemFormat : null;
+        format = string.IsNullOrWhiteSpace(format) ? options?.Tools.OfType<ImageGenerationTool>().FirstOrDefault()?.OutputFileFormat?.ToString() : format!.Trim();
+
+        return format switch
+        {
+            null or "" => "image/png",
+            _ when format.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => format,
+            "png" or "jpeg" or "jpg" or "webp" or "gif" => $"image/{format}",
+            _ => "image/png",
+        };
+    }
+#pragma warning restore SCME0001
+
+    private static ReasoningResponseItem CreateReasoningResponseItem(TextReasoningContent reasoningContent)
+    {
+        ReasoningResponseItem reasoningResponseItem = new(reasoningContent.Text)
+        {
+            EncryptedContent = reasoningContent.ProtectedData,
+        };
+
+        // Restore the reasoning item's id (stashed in AdditionalProperties on the way in)
+        // so that encrypted reasoning roundtrips in stateless (store=false) scenarios,
+        // where the service rejects a reasoning item that is missing its id. The value may
+        // be a string (in-process) or a JsonElement (after the history has been serialized
+        // and rehydrated, e.g. a persisted human-in-the-loop approval session).
+        if (reasoningContent.AdditionalProperties?.TryGetValue(ReasoningItemIdKey, out object? reasoningItemIdValue) is true)
+        {
+            string? reasoningItemId =
+                reasoningItemIdValue as string ??
+                (reasoningItemIdValue is JsonElement { ValueKind: JsonValueKind.String } jsonElement ? jsonElement.GetString() : null);
+
+            if (!string.IsNullOrEmpty(reasoningItemId))
+            {
+                reasoningResponseItem.Id = reasoningItemId;
+            }
+        }
+
+        return reasoningResponseItem;
+    }
+
+    private static bool ShouldSkipUnstoredReasoning(
+        ReasoningResponseItem reasoningItem,
+        CreateResponseOptions? createResponseOptions,
+        bool forInput,
+        AIContent? sourceContent = null) =>
+        forInput &&
+        string.IsNullOrEmpty(reasoningItem.EncryptedContent) &&
+        reasoningItem.Id is { Length: > 0 } itemId &&
+        (createResponseOptions?.StoredOutputEnabled is false ||
+         _unstoredItems.TryGetValue(reasoningItem, out _) ||
+         _unstoredItems.TryGetValue(itemId, out _) ||
+         (sourceContent is not null && _unstoredItems.TryGetValue(sourceContent, out _)));
+
+    private static ResponseItem? MapAssistantContentItem(
+        AIContent item,
+        ref Dictionary<string, McpServerToolCallContent>? idToContentMapping)
+    {
+        switch (item)
+        {
+            case AIContent when item.RawRepresentation is ResponseItem rawRep:
+                return rawRep;
+
+            case TextContent textContent:
+                return ResponseItem.CreateAssistantMessageItem(textContent.Text);
+
+            case McpServerToolCallContent mstcc:
+                (idToContentMapping ??= [])[mstcc.CallId] = mstcc;
+                return null;
+
+            case FunctionCallContent callContent:
+                return ResponseItem.CreateFunctionCallItem(
+                    callContent.CallId,
+                    callContent.Name,
+                    BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
+                        callContent.Arguments,
+                        AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+
+            case ToolApprovalRequestContent toolReq when toolReq.ToolCall is McpServerToolCallContent mcpToolCall:
+                return ResponseItem.CreateMcpApprovalRequestItem(
+                    toolReq.RequestId,
+                    mcpToolCall.ServerName,
+                    mcpToolCall.Name,
+                    BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
+                        mcpToolCall.Arguments!,
+                        AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+
+            case McpServerToolResultContent mstrc when idToContentMapping?.TryGetValue(mstrc.CallId, out McpServerToolCallContent? associatedCall) is true:
+                _ = idToContentMapping.Remove(mstrc.CallId);
+                McpToolCallItem mtci = ResponseItem.CreateMcpToolCallItem(
+                    associatedCall.ServerName,
+                    associatedCall.Name,
+                    BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
+                        associatedCall.Arguments!,
+                        AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+                if (mstrc.Outputs?.OfType<ErrorContent>().FirstOrDefault() is ErrorContent errorContent)
+                {
+                    mtci.Error = BinaryData.FromString(errorContent.Message);
+                }
+                else
+                {
+                    mtci.ToolOutput = string.Concat(mstrc.Outputs?.OfType<TextContent>() ?? []);
+                }
+
+                return mtci;
+
+            default:
+                return null;
+        }
+    }
+
+    private static bool ShouldReplayAsImageGenerationCall(
+        ImageGenerationToolResultContent imageGenResult,
+        CreateResponseOptions? createResponseOptions,
+        bool forInput,
+        [NotNullWhen(true)] out ImageGenerationCallResponseItem? rawImageGen)
+    {
+        if (imageGenResult.RawRepresentation is ImageGenerationCallResponseItem item &&
+            (!forInput || (!string.IsNullOrEmpty(item.Id) && createResponseOptions?.StoredOutputEnabled is not false && !_unstoredItems.TryGetValue(item, out _))))
+        {
+            rawImageGen = item;
+            return true;
+        }
+
+        rawImageGen = null;
+        return false;
+    }
+
+    private static void AddImageGenerationInputParts(ImageGenerationToolResultContent imageGenResult, ref List<ResponseContentPart>? parts)
+    {
+        if (imageGenResult.RawRepresentation is StreamingResponseImageGenerationCallPartialImageUpdate)
+        {
+            return;
+        }
+
+        if (imageGenResult.Outputs is not { Count: > 0 } outputs)
+        {
+            if (imageGenResult.RawRepresentation is ImageGenerationCallResponseItem { ImageResultBytes: { IsEmpty: false } rawBytes } rawItem)
+            {
+                (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(
+                    BinaryData.FromBytes(rawBytes.ToMemory(), GetImageGenerationMediaType(rawItem, options: null))));
+            }
+
+            return;
+        }
+
+        foreach (AIContent output in outputs)
+        {
+            if (output.AdditionalProperties?.ContainsKey(nameof(StreamingResponseImageGenerationCallPartialImageUpdate.PartialImageIndex)) is true)
+            {
+                continue;
+            }
+
+            switch (output)
+            {
+                case AIContent when output.RawRepresentation is ResponseContentPart rawPart:
+                    (parts ??= []).Add(rawPart);
+                    break;
+
+                case DataContent dataContent when dataContent.HasTopLevelMediaType("image") && !dataContent.Data.IsEmpty:
+                    (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(
+                        BinaryData.FromBytes(dataContent.Data, dataContent.MediaType),
+                        GetImageDetail(output)));
+                    break;
+
+                case UriContent uriContent when uriContent.HasTopLevelMediaType("image"):
+                    (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(uriContent.Uri, GetImageDetail(output)));
+                    break;
+
+                case HostedFileContent fileContent when fileContent.MediaType is null || fileContent.HasTopLevelMediaType("image"):
+                    (parts ??= []).Add(ResponseContentPart.CreateInputImagePart(fileContent.FileId, GetImageDetail(output)));
+                    break;
+            }
+        }
     }
 
     private static ImageGenerationToolResultContent GetImageGenerationResult(StreamingResponseImageGenerationCallPartialImageUpdate update, CreateResponseOptions? options)

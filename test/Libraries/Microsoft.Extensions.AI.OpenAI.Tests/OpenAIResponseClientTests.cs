@@ -7299,6 +7299,684 @@ public class OpenAIResponseClientTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task HostedImageGenerationTool_StoreFalse_ReplaysGeneratedImageAsUserInputImage(bool streaming, bool serverSetsStoreFalseOnly)
+    {
+        const string ImageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        string storeField = serverSetsStoreFalseOnly ? "\"store\":false," : string.Empty;
+
+        string firstResponsePayload = streaming
+            ? $$$$"""
+                event: response.created
+                data: {"type":"response.created","response":{"id":"resp_img1","object":"response","created_at":1741892091,"status":"in_progress",{{{{storeField}}}}"model":"gpt-4o-2024-11-20","output":[]}}
+
+                event: response.output_item.added
+                data: {"type":"response.output_item.added","output_index":0,"item":{"type":"image_generation_call","id":"ig_unstored_1","status":"in_progress"}}
+
+                event: response.image_generation_call.in_progress
+                data: {"type":"response.image_generation_call.in_progress","item_id":"ig_unstored_1","output_index":0}
+
+                event: response.image_generation_call.partial_image
+                data: {"type":"response.image_generation_call.partial_image","item_id":"ig_unstored_1","output_index":0,"partial_image_index":0,"partial_image_b64":"UGFydGlhbDE="}
+
+                event: response.output_item.done
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"image_generation_call","id":"ig_unstored_1","status":"completed","result":"{{{{ImageBase64}}}}"}}
+
+                event: response.output_item.added
+                data: {"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"msg_img1","status":"in_progress","role":"assistant","content":[]}}
+
+                event: response.output_text.delta
+                data: {"type":"response.output_text.delta","item_id":"msg_img1","output_index":1,"content_index":0,"delta":"Here is a blue sphere."}
+
+                event: response.output_item.done
+                data: {"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg_img1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Here is a blue sphere.","annotations":[]}]}}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"resp_img1","object":"response","created_at":1741892091,"status":"completed",{{{{storeField}}}}"model":"gpt-4o-2024-11-20","output":[{"type":"image_generation_call","id":"ig_unstored_1","status":"completed","result":"{{{{ImageBase64}}}}"},{"type":"message","id":"msg_img1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Here is a blue sphere.","annotations":[]}]}],"usage":{"input_tokens":15,"output_tokens":10,"total_tokens":25}}}
+
+
+                """
+            : $$"""
+                {
+                  "id": "resp_img1",
+                  "object": "response",
+                  "created_at": 1741892091,
+                  "status": "completed",
+                  {{storeField}}
+                  "model": "gpt-4o-2024-11-20",
+                  "output": [
+                    {
+                      "type": "image_generation_call",
+                      "id": "ig_unstored_1",
+                      "status": "completed",
+                      "result": "{{ImageBase64}}"
+                    },
+                    {
+                      "type": "message",
+                      "id": "msg_img1",
+                      "status": "completed",
+                      "role": "assistant",
+                      "content": [
+                        {
+                          "type": "output_text",
+                          "text": "Here is a blue sphere.",
+                          "annotations": []
+                        }
+                      ]
+                    }
+                  ],
+                  "usage": {
+                    "input_tokens": 15,
+                    "output_tokens": 10,
+                    "total_tokens": 25
+                  }
+                }
+                """;
+
+        string secondResponsePayload = streaming
+            ? """
+                event: response.created
+                data: {"type":"response.created","response":{"id":"resp_img2","object":"response","created_at":1741892092,"status":"in_progress","store":false,"model":"gpt-4o-2024-11-20","output":[]}}
+
+                event: response.output_item.added
+                data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_img2","status":"in_progress","role":"assistant","content":[]}}
+
+                event: response.output_text.delta
+                data: {"type":"response.output_text.delta","item_id":"msg_img2","output_index":0,"content_index":0,"delta":"It is a smooth blue sphere."}
+
+                event: response.output_item.done
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_img2","status":"completed","role":"assistant","content":[{"type":"output_text","text":"It is a smooth blue sphere.","annotations":[]}]}}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"resp_img2","object":"response","created_at":1741892092,"status":"completed","store":false,"model":"gpt-4o-2024-11-20","output":[{"type":"message","id":"msg_img2","status":"completed","role":"assistant","content":[{"type":"output_text","text":"It is a smooth blue sphere.","annotations":[]}]}],"usage":{"input_tokens":50,"output_tokens":8,"total_tokens":58}}}
+
+
+                """
+            : """
+                {
+                  "id": "resp_img2",
+                  "object": "response",
+                  "created_at": 1741892092,
+                  "status": "completed",
+                  "store": false,
+                  "model": "gpt-4o-2024-11-20",
+                  "output": [
+                    {
+                      "type": "message",
+                      "id": "msg_img2",
+                      "status": "completed",
+                      "role": "assistant",
+                      "content": [
+                        {
+                          "type": "output_text",
+                          "text": "It is a smooth blue sphere.",
+                          "annotations": []
+                        }
+                      ]
+                    }
+                  ],
+                  "usage": {
+                    "input_tokens": 50,
+                    "output_tokens": 8,
+                    "total_tokens": 58
+                  }
+                }
+                """;
+
+        using CapturingHttpHandler handler = new([firstResponsePayload, secondResponsePayload]);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o");
+
+        ChatOptions turn1Options = new()
+        {
+            RawRepresentationFactory = serverSetsStoreFalseOnly
+                ? null
+                : _ => new CreateResponseOptions { StoredOutputEnabled = false },
+            Tools =
+            [
+                new HostedImageGenerationTool
+                {
+                    Options = new ImageGenerationOptions { ModelId = "gpt-image-1", MediaType = "image/png" },
+                },
+            ],
+        };
+
+        List<ChatMessage> history = [new(ChatRole.User, "Generate an image of one geometric shape.")];
+        if (streaming)
+        {
+            List<ChatResponseUpdate> updates = [];
+            await foreach (var update in client.GetStreamingResponseAsync(history, turn1Options))
+            {
+                updates.Add(update);
+            }
+
+            history.AddMessages(updates);
+        }
+        else
+        {
+            ChatResponse firstResponse = await client.GetResponseAsync(history, turn1Options);
+            history.AddRange(firstResponse.Messages);
+        }
+
+        // Caller can still inspect RawRepresentation on Turn 1's ImageGenerationToolResultContent,
+        // and AsOpenAIResponseResult (forInput: false) preserves the ImageGenerationCallResponseItem.
+        var imageResult = Assert.Single(history.SelectMany(m => m.Contents).OfType<ImageGenerationToolResultContent>());
+        Assert.IsType<ImageGenerationCallResponseItem>(imageResult.RawRepresentation);
+        ResponseResult reconstructedResult = new ChatResponse([history[1]]).AsOpenAIResponseResult();
+        Assert.Contains(reconstructedResult.OutputItems, item => item is ImageGenerationCallResponseItem);
+
+        history.Add(new ChatMessage(ChatRole.User, "Describe the shape and color without using any tools."));
+
+        ChatOptions? turn2Options = serverSetsStoreFalseOnly
+            ? null
+            : new ChatOptions { RawRepresentationFactory = _ => new CreateResponseOptions { StoredOutputEnabled = false } };
+
+        string secondText;
+        if (streaming)
+        {
+            ChatResponse streamedSecond = await client.GetStreamingResponseAsync(history, turn2Options).ToChatResponseAsync();
+            secondText = streamedSecond.Text;
+        }
+        else
+        {
+            ChatResponse secondResponse = await client.GetResponseAsync(history, turn2Options);
+            secondText = secondResponse.Text;
+        }
+
+        Assert.Equal("It is a smooth blue sphere.", secondText);
+
+        Assert.Equal(2, handler.RequestBodies.Count);
+        using JsonDocument secondRequest = JsonDocument.Parse(handler.RequestBodies[1]);
+        JsonElement[] inputItems = secondRequest.RootElement.GetProperty("input").EnumerateArray().ToArray();
+
+        // Must NOT replay the unstored image_generation_call item (which fails with HTTP 404).
+        Assert.DoesNotContain(inputItems, item => item.TryGetProperty("type", out var t) && t.GetString() == "image_generation_call");
+
+        // Must preserve chronological ordering: user prompt -> user input_image -> assistant text -> follow-up user prompt.
+        Assert.Equal(4, inputItems.Length);
+        Assert.Equal("user", inputItems[0].GetProperty("role").GetString());
+
+        Assert.Equal("user", inputItems[1].GetProperty("role").GetString());
+        JsonElement imagePart = Assert.Single(inputItems[1].GetProperty("content").EnumerateArray());
+        Assert.Equal("input_image", imagePart.GetProperty("type").GetString());
+        Assert.Equal($"data:image/png;base64,{ImageBase64}", imagePart.GetProperty("image_url").GetString());
+
+        Assert.Equal("assistant", inputItems[2].GetProperty("role").GetString());
+        Assert.Equal("Here is a blue sphere.", inputItems[2].GetProperty("content")[0].GetProperty("text").GetString());
+
+        Assert.Equal("user", inputItems[3].GetProperty("role").GetString());
+        Assert.Equal("Describe the shape and color without using any tools.", inputItems[3].GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task HostedImageGenerationTool_StoreFalse_WithReasoningAndFunctionCall_PreservesValidItemPairing()
+    {
+        const string JpegBase64 = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+        const string Turn1Payload = $$"""
+            {
+              "id": "resp_reason_img_1",
+              "object": "response",
+              "created_at": 1741892091,
+              "status": "completed",
+              "store": false,
+              "model": "gpt-5",
+              "output": [
+                {
+                  "type": "function_call",
+                  "id": "fc_item_0",
+                  "call_id": "call_before_img",
+                  "name": "PrepareCanvas",
+                  "arguments": "{}"
+                },
+                {
+                  "type": "reasoning",
+                  "id": "rs_before_image",
+                  "encrypted_content": "enc_before_image",
+                  "summary": []
+                },
+                {
+                  "type": "image_generation_call",
+                  "id": "ig_jpeg_1",
+                  "status": "completed",
+                  "output_format": "jpeg",
+                  "result": "{{JpegBase64}}"
+                },
+                {
+                  "type": "reasoning",
+                  "id": "rs_before_func",
+                  "encrypted_content": "enc_before_func",
+                  "summary": []
+                },
+                {
+                  "type": "function_call",
+                  "id": "fc_item_1",
+                  "call_id": "call_inspect_1",
+                  "name": "RecordGeneratedImage",
+                  "arguments": "{}"
+                },
+                {
+                  "type": "reasoning",
+                  "id": "rs_trailing_encrypted",
+                  "encrypted_content": "enc_trailing",
+                  "summary": []
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 30, "total_tokens": 50 }
+            }
+            """;
+
+        const string Turn2Payload = """
+            {
+              "id": "resp_reason_img_2",
+              "object": "response",
+              "created_at": 1741892092,
+              "status": "completed",
+              "store": false,
+              "model": "gpt-5",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_done",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Recorded.", "annotations": [] }]
+                }
+              ],
+              "usage": { "input_tokens": 40, "output_tokens": 5, "total_tokens": 45 }
+            }
+            """;
+
+        using CapturingHttpHandler handler = new([Turn1Payload, Turn2Payload]);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-5");
+
+        ChatOptions statelessOptions = new()
+        {
+            RawRepresentationFactory = _ => new CreateResponseOptions { StoredOutputEnabled = false },
+        };
+
+        List<ChatMessage> history = [new(ChatRole.User, "Generate a JPEG and call RecordGeneratedImage.")];
+        ChatResponse turn1 = await client.GetResponseAsync(history, statelessOptions);
+        history.AddRange(turn1.Messages);
+        history.Add(new ChatMessage(ChatRole.Tool,
+        [
+            new FunctionResultContent("call_before_img", "ready"),
+            new FunctionResultContent("call_inspect_1", "recorded"),
+        ]));
+
+        ChatResponse turn2 = await client.GetResponseAsync(history, statelessOptions);
+        Assert.Equal("Recorded.", turn2.Text);
+
+        using JsonDocument secondRequest = JsonDocument.Parse(handler.RequestBodies[1]);
+        JsonElement[] inputItems = secondRequest.RootElement.GetProperty("input").EnumerateArray().ToArray();
+
+        // Expected sequence:
+        // [0] user("Generate a JPEG...")
+        // [1] function_call("call_before_img")
+        // [2] reasoning("rs_before_func", "enc_before_func")   (kept adjacent to call_inspect_1; rs_before_image & rs_trailing_encrypted dropped)
+        // [3] function_call("call_inspect_1")
+        // [4] function_call_output("call_before_img")
+        // [5] function_call_output("call_inspect_1")
+        // [6] user([input_image data:image/jpeg;base64,...])   (deferred until open function_calls were closed by their outputs)
+        Assert.Equal(7, inputItems.Length);
+        Assert.Equal("user", inputItems[0].GetProperty("role").GetString());
+
+        Assert.Equal("function_call", inputItems[1].GetProperty("type").GetString());
+        Assert.Equal("call_before_img", inputItems[1].GetProperty("call_id").GetString());
+
+        Assert.Equal("reasoning", inputItems[2].GetProperty("type").GetString());
+        Assert.Equal("rs_before_func", inputItems[2].GetProperty("id").GetString());
+
+        Assert.Equal("function_call", inputItems[3].GetProperty("type").GetString());
+        Assert.Equal("call_inspect_1", inputItems[3].GetProperty("call_id").GetString());
+
+        Assert.Equal("function_call_output", inputItems[4].GetProperty("type").GetString());
+        Assert.Equal("call_before_img", inputItems[4].GetProperty("call_id").GetString());
+
+        Assert.Equal("function_call_output", inputItems[5].GetProperty("type").GetString());
+        Assert.Equal("call_inspect_1", inputItems[5].GetProperty("call_id").GetString());
+
+        Assert.Equal("user", inputItems[6].GetProperty("role").GetString());
+        JsonElement jpegPart = Assert.Single(inputItems[6].GetProperty("content").EnumerateArray());
+        Assert.Equal("input_image", jpegPart.GetProperty("type").GetString());
+        Assert.Equal($"data:image/jpeg;base64,{JpegBase64}", jpegPart.GetProperty("image_url").GetString());
+    }
+
+    [Fact]
+    public void HostedImageGenerationTool_EdgeCases_MissingId_PartialPreview_AndFileUriOutputs()
+    {
+        // 1. ImageGenerationCallResponseItem without an ID must not serialize an invalid id-less image_generation_call.
+        var idlessRaw = ModelReaderWriter.Read<ImageGenerationCallResponseItem>(
+            BinaryData.FromString("""{"type":"image_generation_call","status":"completed","result":"AQID"}"""))!;
+        var partialPreviewData = new DataContent(new byte[] { 9, 9, 9 }, "image/png")
+        {
+            AdditionalProperties = new() { ["PartialImageIndex"] = 0 },
+        };
+
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.Assistant,
+            [
+                new ImageGenerationToolResultContent(string.Empty) { RawRepresentation = idlessRaw },
+                new ImageGenerationToolResultContent("ig_partial") { Outputs = [partialPreviewData] },
+            ]),
+            new(ChatRole.User,
+            [
+                new ImageGenerationToolResultContent("ig_uri") { Outputs = [new UriContent("https://example.com/shape.png", "image/png")] },
+            ]),
+            new(ChatRole.Tool,
+            [
+                new ImageGenerationToolResultContent("ig_file") { Outputs = [new HostedFileContent("file_abc123")] },
+            ]),
+        ];
+
+        ResponseItem[] converted = messages.AsOpenAIResponseItems().ToArray();
+        Assert.DoesNotContain(converted, item => item is ImageGenerationCallResponseItem);
+        Assert.Equal(3, converted.Length);
+
+        // Assistant id-less raw item fell back to user input_image with its raw ImageResultBytes; partial preview was skipped.
+        var m0 = Assert.IsAssignableFrom<MessageResponseItem>(converted[0]);
+        Assert.Equal(OpenAI.Responses.MessageRole.User, m0.Role);
+        Assert.Single(m0.Content);
+
+        // User UriContent and Tool HostedFileContent (with default null MediaType) mapped to input_image parts.
+        var m1 = Assert.IsAssignableFrom<MessageResponseItem>(converted[1]);
+        Assert.Equal("https://example.com/shape.png", Assert.Single(m1.Content).InputImageUri);
+
+        var m2 = Assert.IsAssignableFrom<MessageResponseItem>(converted[2]);
+        Assert.Equal("file_abc123", Assert.Single(m2.Content).InputImageFileId);
+    }
+
+    [Fact]
+    public async Task HostedImageGenerationTool_StreamingServerStoreFalse_ReasoningAndMultiMessageSplit()
+    {
+        const string JpegBase64 = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+        // Omit "store":false on response.created and only report it on response.completed to also exercise
+        // retroactive marking of streamed reasoning + image items when store=false arrives late.
+        const string StreamTurn1 = $$$$"""
+            event: response.created
+            data: {"type":"response.created","response":{"id":"resp_s1","object":"response","created_at":1741892091,"status":"in_progress","model":"gpt-5","output":[]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_stream_unencrypted","summary":[]}}
+
+            event: response.reasoning_summary_text.delta
+            data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_stream_unencrypted","output_index":0,"summary_index":0,"delta":"Think"}
+
+            event: response.reasoning_summary_text.delta
+            data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_stream_unencrypted","output_index":0,"summary_index":0,"delta":"ing"}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_stream_unencrypted","summary":[{"type":"summary_text","text":"Thinking"}]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"msg_s1","status":"in_progress","role":"assistant","content":[]}}
+
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","item_id":"msg_s1","output_index":1,"content_index":0,"delta":"Drawing..."}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg_s1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Drawing...","annotations":[]}]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":2,"item":{"type":"reasoning","id":"rs_before_ig","summary":[]}}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":2,"item":{"type":"reasoning","id":"rs_before_ig","encrypted_content":"enc_ig","summary":[]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":3,"item":{"type":"image_generation_call","id":"ig_s1","status":"in_progress"}}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":3,"item":{"type":"image_generation_call","id":"ig_s1","status":"completed","output_format":"jpeg","result":"{{{{JpegBase64}}}}"}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":4,"item":{"type":"reasoning","id":"rs_before_msg2","summary":[]}}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":4,"item":{"type":"reasoning","id":"rs_before_msg2","encrypted_content":"enc_msg2","summary":[]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":5,"item":{"type":"message","id":"msg_s2","status":"in_progress","role":"assistant","content":[]}}
+
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","item_id":"msg_s2","output_index":5,"content_index":0,"delta":"Done."}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":5,"item":{"type":"message","id":"msg_s2","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Done.","annotations":[]}]}}
+
+            event: response.completed
+            data: {"type":"response.completed","response":{"id":"resp_s1","object":"response","created_at":1741892091,"status":"completed","store":false,"model":"gpt-5","output":[],"usage":{"input_tokens":10,"output_tokens":10,"total_tokens":20}}}
+
+
+            """;
+
+        const string Turn2Response = """
+            {
+              "id": "resp_s2",
+              "object": "response",
+              "created_at": 1741892092,
+              "status": "completed",
+              "store": false,
+              "model": "gpt-5",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_s3",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Confirmed.", "annotations": [] }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 5, "total_tokens": 25 }
+            }
+            """;
+
+        using CapturingHttpHandler handler = new([StreamTurn1, Turn2Response]);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-5");
+
+        // Request specifies image/png, while server item reports output_format: "jpeg" and store: false.
+        ChatOptions turn1Options = new()
+        {
+            Tools = [new HostedImageGenerationTool { Options = new ImageGenerationOptions { MediaType = "image/png" } }],
+        };
+
+        List<ChatMessage> history = [new(ChatRole.User, "Draw.")];
+        List<ChatResponseUpdate> updates = [];
+        await foreach (var u in client.GetStreamingResponseAsync(history, turn1Options))
+        {
+            updates.Add(u);
+        }
+
+        Assert.Null(updates[^1].ConversationId);
+        history.AddMessages(updates);
+
+        // Also append an aborted image-generation assistant message (reasoning + in-progress call with no result)
+        // to ensure its reasoning is not left orphaned before the next user message.
+        TextReasoningContent abortedReasoning = new("Aborted")
+        {
+            ProtectedData = "enc_aborted",
+            AdditionalProperties = new() { ["reasoningItemId"] = "rs_aborted" },
+        };
+        history.Add(new ChatMessage(ChatRole.Assistant, [abortedReasoning, new ImageGenerationToolCallContent("ig_aborted")]));
+        history.Add(new ChatMessage(ChatRole.User, "What did you draw?"));
+
+        // Turn 2 passes null options (relying solely on Turn 1's server-returned store=false tracking).
+        await client.GetResponseAsync(history, options: null);
+
+        using JsonDocument secondRequest = JsonDocument.Parse(handler.RequestBodies[1]);
+        JsonElement[] inputItems = secondRequest.RootElement.GetProperty("input").EnumerateArray().ToArray();
+
+        // Expected:
+        // [0] user("Draw.")
+        // [1] assistant("Drawing...")
+        // [2] user([input_image data:image/jpeg;base64,...])  (item $.output_format "jpeg" beat request "png"; rs_stream_unencrypted dropped)
+        // [3] reasoning("rs_before_msg2", "enc_msg2")         (preserved across msg_s1 -> msg_s2 ChatMessage split!)
+        // [4] assistant("Done.")
+        // [5] user("What did you draw?")                      (rs_aborted dropped because ig_aborted had no result)
+        Assert.Equal(6, inputItems.Length);
+        Assert.Equal("user", inputItems[0].GetProperty("role").GetString());
+        Assert.Equal("assistant", inputItems[1].GetProperty("role").GetString());
+
+        JsonElement imgPart = Assert.Single(inputItems[2].GetProperty("content").EnumerateArray());
+        Assert.Equal($"data:image/jpeg;base64,{JpegBase64}", imgPart.GetProperty("image_url").GetString());
+
+        Assert.Equal("reasoning", inputItems[3].GetProperty("type").GetString());
+        Assert.Equal("rs_before_msg2", inputItems[3].GetProperty("id").GetString());
+        Assert.Equal("assistant", inputItems[4].GetProperty("role").GetString());
+        Assert.Equal("user", inputItems[5].GetProperty("role").GetString());
+    }
+
+    [Fact]
+    public async Task HostedImageGenerationTool_DeserializedHistoryAndStoreTrue_ReplaysAppropriately()
+    {
+        const string ImageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+        const string FirstResponsePayload = $$"""
+            {
+              "id": "resp_stored1",
+              "object": "response",
+              "created_at": 1741892091,
+              "status": "completed",
+              "store": true,
+              "model": "gpt-4o-2024-11-20",
+              "output": [
+                {
+                  "type": "image_generation_call",
+                  "id": "ig_stored_1",
+                  "status": "completed",
+                  "result": "{{ImageBase64}}"
+                }
+              ],
+              "usage": { "input_tokens": 10, "output_tokens": 0, "total_tokens": 10 }
+            }
+            """;
+
+        const string FollowupResponsePayload = """
+            {
+              "id": "resp_stored2",
+              "object": "response",
+              "created_at": 1741892092,
+              "status": "completed",
+              "model": "gpt-4o-2024-11-20",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_stored2",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "OK", "annotations": [] }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 2, "total_tokens": 22 }
+            }
+            """;
+
+        using CapturingHttpHandler handler = new([FirstResponsePayload, FollowupResponsePayload, FollowupResponsePayload]);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o");
+
+        List<ChatMessage> history = [new(ChatRole.User, "Draw a dot.")];
+        ChatResponse firstResponse = await client.GetResponseAsync(history, new ChatOptions
+        {
+            Tools = [new HostedImageGenerationTool { Options = new ImageGenerationOptions { MediaType = "image/png" } }],
+        });
+        history.AddRange(firstResponse.Messages);
+        history.Add(new ChatMessage(ChatRole.User, "Describe it."));
+
+        // 1. In-memory replay with store=true keeps replaying the persisted image_generation_call item.
+        await client.GetResponseAsync(history);
+        using JsonDocument statefulFollowup = JsonDocument.Parse(handler.RequestBodies[1]);
+        Assert.Contains(
+            statefulFollowup.RootElement.GetProperty("input").EnumerateArray(),
+            item => item.TryGetProperty("type", out var t) && t.GetString() == "image_generation_call" &&
+                    item.GetProperty("id").GetString() == "ig_stored_1");
+
+        // 2. JSON-roundtripped history (where [JsonIgnore] drops RawRepresentation) replays Outputs as input_image instead of losing the image.
+        string serialized = JsonSerializer.Serialize(history, AIJsonUtilities.DefaultOptions);
+        var rehydratedHistory = JsonSerializer.Deserialize<List<ChatMessage>>(serialized, AIJsonUtilities.DefaultOptions)!;
+
+        await client.GetResponseAsync(rehydratedHistory);
+        using JsonDocument rehydratedFollowup = JsonDocument.Parse(handler.RequestBodies[2]);
+        JsonElement[] items = rehydratedFollowup.RootElement.GetProperty("input").EnumerateArray().ToArray();
+        Assert.Equal(3, items.Length);
+        JsonElement imagePart = Assert.Single(items[1].GetProperty("content").EnumerateArray());
+        Assert.Equal("input_image", imagePart.GetProperty("type").GetString());
+        Assert.Equal($"data:image/png;base64,{ImageBase64}", imagePart.GetProperty("image_url").GetString());
+    }
+
+    [Fact]
+    public async Task HostedImageGenerationTool_FailedEmptyImage_StoreFalse_OmitsEmptyInputImage()
+    {
+        const string FirstResponsePayload = """
+            {
+              "id": "resp_failed_img",
+              "object": "response",
+              "created_at": 1741892091,
+              "status": "completed",
+              "store": false,
+              "model": "gpt-4o-2024-11-20",
+              "output": [
+                {
+                  "type": "image_generation_call",
+                  "id": "ig_failed_1",
+                  "status": "failed"
+                }
+              ],
+              "usage": { "input_tokens": 10, "output_tokens": 0, "total_tokens": 10 }
+            }
+            """;
+
+        const string SecondResponsePayload = """
+            {
+              "id": "resp_failed_img2",
+              "object": "response",
+              "created_at": 1741892092,
+              "status": "completed",
+              "store": false,
+              "model": "gpt-4o-2024-11-20",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_failed_img2",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Retrying.", "annotations": [] }]
+                }
+              ],
+              "usage": { "input_tokens": 12, "output_tokens": 2, "total_tokens": 14 }
+            }
+            """;
+
+        using CapturingHttpHandler handler = new([FirstResponsePayload, SecondResponsePayload]);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o");
+
+        ChatOptions options = new()
+        {
+            RawRepresentationFactory = _ => new CreateResponseOptions { StoredOutputEnabled = false },
+        };
+
+        List<ChatMessage> history = [new(ChatRole.User, "Draw something.")];
+        ChatResponse first = await client.GetResponseAsync(history, options);
+        history.AddRange(first.Messages);
+        history.Add(new ChatMessage(ChatRole.User, "Try again."));
+
+        await client.GetResponseAsync(history, options);
+
+        using JsonDocument secondRequest = JsonDocument.Parse(handler.RequestBodies[1]);
+        JsonElement[] inputItems = secondRequest.RootElement.GetProperty("input").EnumerateArray().ToArray();
+        Assert.Equal(2, inputItems.Length);
+        Assert.All(inputItems, item => Assert.NotEqual("image_generation_call", item.GetProperty("type").GetString()));
+    }
+
+    [Theory]
     [InlineData(ReasoningEffort.None, ReasoningOutput.Summary, "none", "concise")]
     [InlineData(ReasoningEffort.Low, ReasoningOutput.Summary, "low", "concise")]
     [InlineData(ReasoningEffort.Medium, ReasoningOutput.Full, "medium", "detailed")]
