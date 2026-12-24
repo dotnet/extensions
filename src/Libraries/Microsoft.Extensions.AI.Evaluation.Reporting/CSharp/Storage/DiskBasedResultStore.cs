@@ -105,13 +105,21 @@ public sealed class DiskBasedResultStore : IEvaluationResultStore
 
             var resultFile = new FileInfo(Path.Combine(resultDir.FullName, $"{result.IterationName}.json"));
 
-            using FileStream stream = resultFile.Create();
+            // Serialize before creating the file. Otherwise a result that fails to serialize leaves an empty or
+            // partial file behind, and every later read of the store fails on it.
+            using var buffer = new MemoryStream();
 
             await JsonSerializer.SerializeAsync(
-                stream,
+                buffer,
                 result,
                 JsonUtilities.Default.ScenarioRunResultTypeInfo,
                 cancellationToken).ConfigureAwait(false);
+
+            buffer.Position = 0;
+
+            using FileStream stream = resultFile.Create();
+
+            await buffer.CopyToAsync(stream, bufferSize: 81920, cancellationToken).ConfigureAwait(false);
         }
     }
 
