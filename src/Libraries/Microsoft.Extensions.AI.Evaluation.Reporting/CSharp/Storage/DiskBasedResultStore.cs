@@ -128,7 +128,11 @@ public sealed class DiskBasedResultStore : IEvaluationResultStore
 
         if (executionName is null && scenarioName is null && iterationName is null)
         {
-            Directory.Delete(_resultsRootPath, recursive: true);
+            if (Directory.Exists(_resultsRootPath))
+            {
+                Directory.Delete(_resultsRootPath, recursive: true);
+            }
+
             _ = Directory.CreateDirectory(_resultsRootPath);
         }
         else if (executionName is not null && scenarioName is null && iterationName is null)

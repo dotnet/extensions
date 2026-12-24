@@ -61,6 +61,17 @@ public class DiskBasedResultStoreTests : ResultStoreTester, IAsyncLifetime
     public override IEvaluationResultStore CreateResultStore()
         => new DiskBasedResultStore(UseTempStoragePath());
 
+    [Fact]
+    public async Task DeleteAllResultsWithoutResultsDirectory()
+    {
+        string storageRootPath = UseTempStoragePath();
+        var resultStore = new DiskBasedResultStore(storageRootPath);
+
+        await resultStore.DeleteResultsAsync();
+
+        Assert.True(Directory.Exists(Path.Combine(storageRootPath, "results")));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

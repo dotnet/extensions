@@ -62,4 +62,17 @@ public class DiskBasedResponseCacheTests : ResponseCacheTester, IAsyncLifetime
 
     internal override IEvaluationResponseCacheProvider CreateResponseCacheProvider(Func<DateTime> provideDateTime)
         => new DiskBasedResponseCacheProvider(UseTempStoragePath(), provideDateTime);
+
+    [Fact]
+    public async Task ResetAndDeleteExpiredEntriesWithoutCacheDirectory()
+    {
+        // A store that was never used with caching enabled has no cache directory yet.
+        string storageRootPath = UseTempStoragePath();
+        var provider = new DiskBasedResponseCacheProvider(storageRootPath);
+
+        await provider.DeleteExpiredCacheEntriesAsync();
+        await provider.ResetAsync();
+
+        Assert.True(Directory.Exists(Path.Combine(storageRootPath, "cache")));
+    }
 }
