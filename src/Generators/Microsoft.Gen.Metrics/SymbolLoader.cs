@@ -11,6 +11,8 @@ internal static class SymbolLoader
     internal const string HistogramTAttribute = "Microsoft.Extensions.Diagnostics.Metrics.HistogramAttribute`1";
     internal const string GaugeAttribute = "Microsoft.Extensions.Diagnostics.Metrics.GaugeAttribute";
     internal const string GaugeTAttribute = "Microsoft.Extensions.Diagnostics.Metrics.GaugeAttribute`1";
+    internal const string UpDownCounterAttribute = "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute";
+    internal const string UpDownCounterTAttribute = "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute`1";
     internal const string CounterAttribute = "Microsoft.Extensions.Diagnostics.Metrics.CounterAttribute";
     internal const string HistogramAttribute = "Microsoft.Extensions.Diagnostics.Metrics.HistogramAttribute";
     internal const string TagNameAttribute = "Microsoft.Extensions.Diagnostics.Metrics.TagNameAttribute";
@@ -34,6 +36,8 @@ internal static class SymbolLoader
         var histogramTAttribute = compilation.GetTypeByMetadataName(HistogramTAttribute);
         var gaugeAttribute = compilation.GetTypeByMetadataName(GaugeAttribute);
         var gaugeTAttribute = compilation.GetTypeByMetadataName(GaugeTAttribute);
+        var upDownCounterAttribute = compilation.GetTypeByMetadataName(UpDownCounterAttribute);
+        var upDownCounterTAttribute = compilation.GetTypeByMetadataName(UpDownCounterTAttribute);
         var tagNameAttribute = compilation.GetTypeByMetadataName(TagNameAttribute);
         var longType = compilation.GetSpecialType(SpecialType.System_Int64);
 
@@ -45,6 +49,8 @@ internal static class SymbolLoader
             histogramTAttribute,
             gaugeAttribute,
             gaugeTAttribute,
+            upDownCounterAttribute,
+            upDownCounterTAttribute,
             longType,
             tagNameAttribute);
     }

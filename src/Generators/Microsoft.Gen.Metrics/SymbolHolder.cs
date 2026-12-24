@@ -15,5 +15,7 @@ internal sealed record class SymbolHolder(
     INamedTypeSymbol? HistogramOfTAttribute,
     INamedTypeSymbol? GaugeAttribute,
     INamedTypeSymbol? GaugeOfTAttribute,
+    INamedTypeSymbol? UpDownCounterAttribute,
+    INamedTypeSymbol? UpDownCounterOfTAttribute,
     INamedTypeSymbol LongTypeSymbol,
     INamedTypeSymbol? TagNameAttribute);

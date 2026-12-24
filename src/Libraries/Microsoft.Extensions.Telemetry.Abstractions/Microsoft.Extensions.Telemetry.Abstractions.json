@@ -322,6 +322,78 @@
       ]
     },
     {
+      "Type": "sealed class Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute : System.Attribute",
+      "Stage": "Stable",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.UpDownCounterAttribute(params string[] tagNames);",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.UpDownCounterAttribute(System.Type type);",
+          "Stage": "Stable"
+        }
+      ],
+      "Properties": [
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.Description { get; set; }",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.Name { get; set; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "string[]? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.TagNames { get; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "System.Type? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.Type { get; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute.Unit { get; set; }",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
+      "Type": "sealed class Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T> : System.Attribute where T : struct",
+      "Stage": "Stable",
+      "Methods": [
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.UpDownCounterAttribute(params string[] tagNames);",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.UpDownCounterAttribute(System.Type type);",
+          "Stage": "Stable"
+        }
+      ],
+      "Properties": [
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.Description { get; set; }",
+          "Stage": "Experimental"
+        },
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.Name { get; set; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "string[]? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.TagNames { get; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "System.Type? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.Type { get; }",
+          "Stage": "Stable"
+        },
+        {
+          "Member": "string? Microsoft.Extensions.Diagnostics.Metrics.UpDownCounterAttribute<T>.Unit { get; set; }",
+          "Stage": "Experimental"
+        }
+      ]
+    },
+    {
       "Type": "enum Microsoft.Extensions.Http.Diagnostics.HttpRouteParameterRedactionMode",
       "Stage": "Stable",
       "Methods": [

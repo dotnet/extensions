@@ -132,6 +132,8 @@ internal sealed class MetricFactoryEmitter : EmitterBase
             InstrumentKind.HistogramT => $"CreateHistogram<{metricMethod.GenericType}>",
             InstrumentKind.Gauge => $"CreateGauge<{metricMethod.GenericType}>",
             InstrumentKind.GaugeT => $"CreateGauge<{metricMethod.GenericType}>",
+            InstrumentKind.UpDownCounter => $"CreateUpDownCounter<{metricMethod.GenericType}>",
+            InstrumentKind.UpDownCounterT => $"CreateUpDownCounter<{metricMethod.GenericType}>",
             _ => throw new NotSupportedException($"Metric type '{metricMethod.InstrumentKind}' is not supported to generate factory"),
         };
 
