@@ -102,17 +102,69 @@ internal static class MarkdownParser
             {
                 Text = GetText(footer.Inline),
             },
-            ParagraphBlock image when image.Inline!.Descendants<LinkInline>().FirstOrDefault() is LinkInline link && link.IsImage => MapImage(elementMarkdown, link),
-            ParagraphBlock paragraph => new IngestionDocumentParagraph(elementMarkdown)
-            {
-                Text = GetText(paragraph.Inline),
-            },
+            ParagraphBlock paragraph => MapParagraph(elementMarkdown, paragraph.Inline!),
             CodeBlock codeBlock => new IngestionDocumentParagraph(elementMarkdown)
             {
                 Text = GetText(codeBlock.Inline),
             },
             _ => throw new NotSupportedException($"Block type '{block.GetType().Name}' is not supported.")
         };
+
+    private static IngestionDocumentElement MapParagraph(string elementMarkdown, ContainerInline inline)
+    {
+        if (GetSoleImage(inline) is LinkInline soleImage)
+        {
+            return MapImage(elementMarkdown, soleImage);
+        }
+
+        string? text = GetText(inline);
+
+        // Only an image element can carry the image content, and chunkers use the markdown of a paragraph,
+        // which would include the whole base64 payload. So keep the image and let it carry the text too.
+        if (inline.Descendants<LinkInline>().FirstOrDefault(IsEmbeddedImage) is LinkInline embeddedImage)
+        {
+            IngestionDocumentImage image = MapImage(elementMarkdown, embeddedImage);
+            image.AlternativeText = string.IsNullOrWhiteSpace(text) ? null : text;
+            return image;
+        }
+
+        return new IngestionDocumentParagraph(elementMarkdown)
+        {
+            Text = text,
+        };
+    }
+
+    // Returns the image when there is nothing else (except whitespace) next to it.
+    private static LinkInline? GetSoleImage(ContainerInline container)
+    {
+        LinkInline? image = null;
+        foreach (Inline inline in container)
+        {
+            if (inline is LineBreakInline || (inline is LiteralInline literal && literal.Content.IsEmptyOrWhitespace()))
+            {
+                continue;
+            }
+
+            LinkInline? current = inline switch
+            {
+                LinkInline { IsImage: true } link => link,
+                EmphasisInline emphasis => GetSoleImage(emphasis),
+                _ => null
+            };
+
+            if (current is null || image is not null)
+            {
+                return null;
+            }
+
+            image = current;
+        }
+
+        return image;
+    }
+
+    private static bool IsEmbeddedImage(LinkInline link)
+        => link.IsImage && link.Url is not null && link.Url.StartsWith("data:image/", StringComparison.Ordinal);
 
     private static IngestionDocumentImage MapImage(string elementMarkdown, LinkInline link)
     {
@@ -124,10 +176,10 @@ internal static class MarkdownParser
             result.AlternativeText = literal.Content.ToString();
         }
 
-        if (link.Url is not null && link.Url.StartsWith("data:image/", StringComparison.Ordinal))
+        if (IsEmbeddedImage(link))
         {
             // Parse the data URL format: data:image/{type};base64,{data}
-            ReadOnlySpan<char> url = link.Url.AsSpan("data:".Length);
+            ReadOnlySpan<char> url = link.Url!.AsSpan("data:".Length);
 
             // Find the semicolon that separates media type from encoding
             int semicolonIndex = url.IndexOf(';');
@@ -198,12 +250,17 @@ internal static class MarkdownParser
     private static string? GetText(ContainerInline? containerInline)
     {
         Debug.Assert(containerInline != null, "ContainerInline should not be null here.");
-        Debug.Assert(containerInline!.FirstChild != null, "FirstChild should not be null here.");
+
+        if (containerInline!.FirstChild is null)
+        {
+            // Images and links can have no text, for example: ![](image.png)
+            return string.Empty;
+        }
 
         if (ReferenceEquals(containerInline.FirstChild, containerInline.LastChild))
         {
             // If there is only one child, return its text.
-            return containerInline.FirstChild!.ToString();
+            return containerInline.FirstChild is ContainerInline onlyChild ? GetText(onlyChild) : containerInline.FirstChild.ToString();
         }
 
         StringBuilder content = new(100);
