@@ -17,7 +17,7 @@ using Microsoft.Shared.Pools;
 
 namespace Microsoft.Extensions.Http.Logging;
 
-internal sealed class HttpClientLogger : IHttpClientAsyncLogger
+internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
 {
     private const string SyncLoggingExceptionMessage = "Synchronous logging is not supported";
 
@@ -27,13 +27,10 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
     private readonly ObjectPool<LogRecord> _logRecordPool =
         PoolFactory.CreateResettingPool<LogRecord>();
 
-    private readonly bool _logRequestStart;
-    private readonly bool _logResponseHeaders;
-    private readonly bool _logRequestHeaders;
-    private readonly bool _pathParametersRedactionSkipped;
     private ILogger<HttpClientLogger> _logger;
     private IHttpRequestReader _httpRequestReader;
     private IHttpClientLogEnricher[] _enrichers;
+    private ReloadableState<State> _state;
 
     public HttpClientLogger(
         IServiceProvider serviceProvider,
@@ -47,6 +44,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
               enrichers,
               optionsMonitor.GetKeyedOrCurrent(serviceKey))
     {
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
 
     internal HttpClientLogger(
@@ -58,18 +56,47 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
         _logger = logger;
         _httpRequestReader = httpRequestReader;
         _enrichers = enrichers.Where(static x => x is not null).ToArray();
-        _logRequestStart = options.LogRequestStart;
-        _logResponseHeaders = options.ResponseHeadersDataClasses.Count > 0;
-        _logRequestHeaders = options.RequestHeadersDataClasses.Count > 0;
-        _pathParametersRedactionSkipped = options.RequestPathParameterRedactionMode == HttpRouteParameterRedactionMode.None;
+        _state = new ReloadableState<State>(CreateState(options));
+    }
+
+    public void Dispose() => _state.Dispose();
+
+    private static State CreateState(LoggingOptions options) => new(
+        options.LogRequestStart,
+        options.ResponseHeadersDataClasses.Count > 0,
+        options.RequestHeadersDataClasses.Count > 0,
+        options.RequestPathParameterRedactionMode == HttpRouteParameterRedactionMode.None);
+
+    /// <summary>
+    /// The options-derived values, rebuilt whenever <see cref="LoggingOptions"/> change.
+    /// Kept in a single immutable snapshot so a request always observes a consistent set of settings.
+    /// </summary>
+    private sealed class State
+    {
+        public State(bool logRequestStart, bool logResponseHeaders, bool logRequestHeaders, bool pathParametersRedactionSkipped)
+        {
+            LogRequestStart = logRequestStart;
+            LogResponseHeaders = logResponseHeaders;
+            LogRequestHeaders = logRequestHeaders;
+            PathParametersRedactionSkipped = pathParametersRedactionSkipped;
+        }
+
+        public bool LogRequestStart { get; }
+
+        public bool LogResponseHeaders { get; }
+
+        public bool LogRequestHeaders { get; }
+
+        public bool PathParametersRedactionSkipped { get; }
     }
 
     public async ValueTask<object?> LogRequestStartAsync(HttpRequestMessage request, CancellationToken cancellationToken = default)
     {
+        var state = _state.Current;
         var logRecord = _logRecordPool.Get();
 
         List<KeyValuePair<string, string>>? requestHeadersBuffer = null;
-        if (_logRequestHeaders)
+        if (state.LogRequestHeaders)
         {
             requestHeadersBuffer = _headersPool.Get();
         }
@@ -78,7 +105,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
         {
             await _httpRequestReader.ReadRequestAsync(logRecord, request, requestHeadersBuffer, cancellationToken).ConfigureAwait(false);
 
-            if (_logRequestStart)
+            if (state.LogRequestStart)
             {
                 Log.OutgoingRequest(_logger, LogLevel.Information, logRecord);
             }
@@ -88,7 +115,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
         catch (Exception ex)
         {
             // If redaction is skipped, we can log unredacted request path; otherwise use "logRecord.Path" (even though it might not be set):
-            var pathToLog = _pathParametersRedactionSkipped
+            var pathToLog = state.PathParametersRedactionSkipped
                 ? request.RequestUri?.AbsolutePath
                 : logRecord.Path;
 
@@ -155,6 +182,8 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
         TimeSpan elapsed,
         CancellationToken cancellationToken)
     {
+        var state = _state.Current;
+
         if (context is not LogRecord logRecord)
         {
             var requestState = response is null
@@ -171,7 +200,7 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger
         {
             if (response is not null)
             {
-                if (_logResponseHeaders)
+                if (state.LogResponseHeaders)
                 {
                     responseHeadersBuffer = _headersPool.Get();
                 }

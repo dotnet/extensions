@@ -17,32 +17,14 @@ using Microsoft.Shared.Pools;
 
 namespace Microsoft.Extensions.Http.Logging.Internal;
 
-internal sealed class HttpRequestReader : IHttpRequestReader
+internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
 {
     private readonly IHttpRouteFormatter _routeFormatter;
     private readonly IHttpRouteParser _httpRouteParser;
     private readonly IHttpHeadersReader _httpHeadersReader;
-    private readonly FrozenDictionary<string, DataClassification> _defaultSensitiveParameters;
-    private readonly FrozenDictionary<string, DataClassification> _queryParameterDataClasses;
-
-    private readonly bool _logRequestBody;
-    private readonly bool _logResponseBody;
-    private readonly bool _logRequestQueryParameters;
-
-    private readonly bool _logRequestHeaders;
-    private readonly bool _logResponseHeaders;
-
-    private readonly HttpRouteParameterRedactionMode _routeParameterRedactionMode;
-
-    // These are not registered in DI as handler today is public, and we would need to make all of those types public.
-    // They are not implemented as statics to simplify design and pass less arguments around.
-    // Also wanted to encapsulate logic of reading each part of the request to simplify handler logic itself.
-    private readonly HttpRequestBodyReader _httpRequestBodyReader;
-    private readonly HttpResponseBodyReader _httpResponseBodyReader;
-
-    private readonly OutgoingPathLoggingMode _outgoingPathLogMode;
     private readonly IOutgoingRequestContext _requestMetadataContext;
     private readonly HttpDependencyMetadataResolver? _dependencyMetadataResolver;
+    private ReloadableState<State> _state;
 
     public HttpRequestReader(
         IServiceProvider serviceProvider,
@@ -60,6 +42,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
               requestMetadataContext,
               dependencyMetadataResolver)
     {
+        _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
 
     internal HttpRequestReader(
@@ -70,7 +53,6 @@ internal sealed class HttpRequestReader : IHttpRequestReader
         IOutgoingRequestContext requestMetadataContext,
         HttpDependencyMetadataResolver? dependencyMetadataResolver = null)
     {
-        _outgoingPathLogMode = Throw.IfOutOfRange(options.RequestPathLoggingMode);
         _httpHeadersReader = httpHeadersReader;
 
         _routeFormatter = routeFormatter;
@@ -78,38 +60,82 @@ internal sealed class HttpRequestReader : IHttpRequestReader
         _requestMetadataContext = requestMetadataContext;
         _dependencyMetadataResolver = dependencyMetadataResolver;
 
-        _defaultSensitiveParameters = options.RouteParameterDataClasses.ToFrozenDictionary(StringComparer.Ordinal);
-        _queryParameterDataClasses = options.RequestQueryParametersDataClasses.ToFrozenDictionary(StringComparer.Ordinal);
+        _state = new ReloadableState<State>(CreateState(options));
+    }
 
-        if (options.LogBody)
+    public void Dispose() => _state.Dispose();
+
+    private static State CreateState(LoggingOptions options) => new(options);
+
+    /// <summary>
+    /// The options-derived values, rebuilt whenever <see cref="LoggingOptions"/> change.
+    /// Kept in a single immutable snapshot so a request always observes a consistent set of settings.
+    /// </summary>
+    private sealed class State
+    {
+        public State(LoggingOptions options)
         {
-            _logRequestBody = options.RequestBodyContentTypes.Count > 0;
-            _logResponseBody = options.ResponseBodyContentTypes.Count > 0;
+            OutgoingPathLogMode = Throw.IfOutOfRange(options.RequestPathLoggingMode);
+            RouteParameterRedactionMode = options.RequestPathParameterRedactionMode;
+
+            DefaultSensitiveParameters = options.RouteParameterDataClasses.ToFrozenDictionary(StringComparer.Ordinal);
+            QueryParameterDataClasses = options.RequestQueryParametersDataClasses.ToFrozenDictionary(StringComparer.Ordinal);
+
+            if (options.LogBody)
+            {
+                LogRequestBody = options.RequestBodyContentTypes.Count > 0;
+                LogResponseBody = options.ResponseBodyContentTypes.Count > 0;
+            }
+
+            LogRequestHeaders = options.RequestHeadersDataClasses.Count > 0;
+            LogResponseHeaders = options.ResponseHeadersDataClasses.Count > 0;
+            LogRequestQueryParameters = options.RequestQueryParametersDataClasses.Count > 0;
+
+            // These are not registered in DI as handler today is public, and we would need to make all of those types public.
+            // They are not implemented as statics to simplify design and pass less arguments around.
+            // Also wanted to encapsulate logic of reading each part of the request to simplify handler logic itself.
+            HttpRequestBodyReader = new HttpRequestBodyReader(options);
+            HttpResponseBodyReader = new HttpResponseBodyReader(options);
         }
 
-        _logRequestHeaders = options.RequestHeadersDataClasses.Count > 0;
-        _logResponseHeaders = options.ResponseHeadersDataClasses.Count > 0;
-        _logRequestQueryParameters = options.RequestQueryParametersDataClasses.Count > 0;
+        public OutgoingPathLoggingMode OutgoingPathLogMode { get; }
 
-        _httpRequestBodyReader = new HttpRequestBodyReader(options);
-        _httpResponseBodyReader = new HttpResponseBodyReader(options);
+        public HttpRouteParameterRedactionMode RouteParameterRedactionMode { get; }
 
-        _routeParameterRedactionMode = options.RequestPathParameterRedactionMode;
+        public FrozenDictionary<string, DataClassification> DefaultSensitiveParameters { get; }
+
+        public FrozenDictionary<string, DataClassification> QueryParameterDataClasses { get; }
+
+        public bool LogRequestBody { get; }
+
+        public bool LogResponseBody { get; }
+
+        public bool LogRequestQueryParameters { get; }
+
+        public bool LogRequestHeaders { get; }
+
+        public bool LogResponseHeaders { get; }
+
+        public HttpRequestBodyReader HttpRequestBodyReader { get; }
+
+        public HttpResponseBodyReader HttpResponseBodyReader { get; }
     }
 
     public async Task ReadResponseAsync(LogRecord logRecord, HttpResponseMessage response,
         List<KeyValuePair<string, string>>? responseHeadersBuffer,
         CancellationToken cancellationToken)
     {
-        if (_logResponseHeaders)
+        var state = _state.Current;
+
+        if (state.LogResponseHeaders)
         {
             _httpHeadersReader.ReadResponseHeaders(response, responseHeadersBuffer);
             logRecord.ResponseHeaders = responseHeadersBuffer;
         }
 
-        if (_logResponseBody)
+        if (state.LogResponseBody)
         {
-            logRecord.ResponseBody = await _httpResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
+            logRecord.ResponseBody = await state.HttpResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
         }
 
         logRecord.StatusCode = (int)response.StatusCode;
@@ -119,25 +145,27 @@ internal sealed class HttpRequestReader : IHttpRequestReader
             List<KeyValuePair<string, string>>? requestHeadersBuffer, CancellationToken
             cancellationToken)
     {
+        var state = _state.Current;
+
         logRecord.Host = request.RequestUri?.Host ?? TelemetryConstants.Unknown;
         logRecord.Method = request.Method;
-        GetRedactedPathAndParameters(request, logRecord);
+        GetRedactedPathAndParameters(request, logRecord, state);
 
-        if (_logRequestHeaders)
+        if (state.LogRequestHeaders)
         {
             _httpHeadersReader.ReadRequestHeaders(request, requestHeadersBuffer);
             logRecord.RequestHeaders = requestHeadersBuffer;
         }
 
-        if (_logRequestBody)
+        if (state.LogRequestBody)
         {
-            logRecord.RequestBody = await _httpRequestBodyReader.ReadAsync(request, cancellationToken)
+            logRecord.RequestBody = await state.HttpRequestBodyReader.ReadAsync(request, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        if (_logRequestQueryParameters && !string.IsNullOrEmpty(request.RequestUri?.Query))
+        if (state.LogRequestQueryParameters && !string.IsNullOrEmpty(request.RequestUri?.Query))
         {
-            logRecord.QueryString = ExtractAndRedactQueryParameters(request.RequestUri!.Query);
+            logRecord.QueryString = ExtractAndRedactQueryParameters(request.RequestUri!.Query, state);
         }
         else
         {
@@ -154,7 +182,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
 #endif
     }
 
-    private string ExtractAndRedactQueryParameters(string query)
+    private string ExtractAndRedactQueryParameters(string query, State state)
     {
         var stringBuilder = PoolFactory.SharedStringBuilderPool.Get();
         try
@@ -184,7 +212,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
                     string value = UnescapeDataString(valueSpan);
 
                     // Only process if the key is in the classification dictionary and value is not empty
-                    if (!string.IsNullOrEmpty(value) && _queryParameterDataClasses.TryGetValue(key, out var classification))
+                    if (!string.IsNullOrEmpty(value) && state.QueryParameterDataClasses.TryGetValue(key, out var classification))
                     {
                         string redacted = _httpHeadersReader.RedactValue(value, classification);
 
@@ -216,7 +244,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
         }
     }
 
-    private void GetRedactedPathAndParameters(HttpRequestMessage request, LogRecord logRecord)
+    private void GetRedactedPathAndParameters(HttpRequestMessage request, LogRecord logRecord, State state)
     {
         logRecord.PathParameters = null;
         if (request.RequestUri is null)
@@ -225,7 +253,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
             return;
         }
 
-        if (_routeParameterRedactionMode == HttpRouteParameterRedactionMode.None)
+        if (state.RouteParameterRedactionMode == HttpRouteParameterRedactionMode.None)
         {
             logRecord.Path = request.RequestUri.AbsolutePath;
             return;
@@ -252,9 +280,9 @@ internal sealed class HttpRequestReader : IHttpRequestReader
 
         var routeSegments = _httpRouteParser.ParseRoute(route);
 
-        if (_outgoingPathLogMode == OutgoingPathLoggingMode.Formatted)
+        if (state.OutgoingPathLogMode == OutgoingPathLoggingMode.Formatted)
         {
-            logRecord.Path = _routeFormatter.Format(in routeSegments, request.RequestUri.AbsolutePath, _routeParameterRedactionMode, _defaultSensitiveParameters);
+            logRecord.Path = _routeFormatter.Format(in routeSegments, request.RequestUri.AbsolutePath, state.RouteParameterRedactionMode, state.DefaultSensitiveParameters);
             logRecord.PathParameters = null;
         }
         else
@@ -265,7 +293,7 @@ internal sealed class HttpRequestReader : IHttpRequestReader
 
             // Setting this value right away to be able to return it back to pool in a callee's "finally" block:
             logRecord.PathParameters = routeParams;
-            if (_httpRouteParser.TryExtractParameters(request.RequestUri.AbsolutePath, in routeSegments, _routeParameterRedactionMode, _defaultSensitiveParameters, ref routeParams))
+            if (_httpRouteParser.TryExtractParameters(request.RequestUri.AbsolutePath, in routeSegments, state.RouteParameterRedactionMode, state.DefaultSensitiveParameters, ref routeParams))
             {
                 logRecord.PathParametersCount = routeSegments.ParameterCount;
             }
