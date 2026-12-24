@@ -10,12 +10,44 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
+using Moq;
 using Xunit;
 
 namespace Microsoft.Extensions.AI;
 
 public class LoggingRealtimeClientTests
 {
+    [Fact]
+    public async Task UseLogging_ResolvesLoggerFactoryPerBuild()
+    {
+        await using var innerSession = new TestRealtimeClientSession();
+        using var innerClient = new TestRealtimeClient(innerSession);
+        var builder = innerClient.AsBuilder().UseLogging();
+
+        using var nullServices = new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
+            .BuildServiceProvider();
+        Assert.Same(innerClient, builder.Build(nullServices));
+
+        var firstFactory = new Mock<ILoggerFactory>();
+        firstFactory.Setup(f => f.CreateLogger(It.IsAny<string>())).Returns(NullLogger.Instance);
+        using var firstServices = new ServiceCollection()
+            .AddSingleton(firstFactory.Object)
+            .BuildServiceProvider();
+        Assert.IsType<LoggingRealtimeClient>(builder.Build(firstServices));
+
+        var secondFactory = new Mock<ILoggerFactory>();
+        secondFactory.Setup(f => f.CreateLogger(It.IsAny<string>())).Returns(NullLogger.Instance);
+        using var secondServices = new ServiceCollection()
+            .AddSingleton(secondFactory.Object)
+            .BuildServiceProvider();
+        Assert.IsType<LoggingRealtimeClient>(builder.Build(secondServices));
+        Assert.Same(innerClient, builder.Build(nullServices));
+
+        firstFactory.Verify(f => f.CreateLogger(It.IsAny<string>()), Times.Once);
+        secondFactory.Verify(f => f.CreateLogger(It.IsAny<string>()), Times.Once);
+    }
+
     [Fact]
     public async Task LoggingRealtimeClient_InvalidArgs_Throws()
     {

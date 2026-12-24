@@ -40,16 +40,16 @@ public static class LoggingHostedFileClientBuilderExtensions
 
         return builder.Use((innerClient, services) =>
         {
-            loggerFactory ??= services.GetRequiredService<ILoggerFactory>();
+            var resolvedLoggerFactory = loggerFactory ?? services.GetRequiredService<ILoggerFactory>();
 
             // If the factory we resolve is for the null logger, the LoggingHostedFileClient will end up
             // being an expensive nop, so skip adding it and just return the inner client.
-            if (loggerFactory == NullLoggerFactory.Instance)
+            if (resolvedLoggerFactory == NullLoggerFactory.Instance)
             {
                 return innerClient;
             }
 
-            var fileClient = new LoggingHostedFileClient(innerClient, loggerFactory.CreateLogger(typeof(LoggingHostedFileClient)));
+            var fileClient = new LoggingHostedFileClient(innerClient, resolvedLoggerFactory.CreateLogger(typeof(LoggingHostedFileClient)));
             configure?.Invoke(fileClient);
             return fileClient;
         });
