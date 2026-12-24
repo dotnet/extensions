@@ -1579,13 +1579,14 @@ public class FunctionInvokingChatClientApprovalsTests
 
     /// <summary>
     /// Since we do not have a way of supporting both functions that require approval and those that do not
-    /// in one invocation, we always require all function calls to be approved if any require approval.
-    /// If we are therefore unsure as to whether we will encounter a function call that requires approval,
-    /// we have to wait until we find one before yielding any function call content.
-    /// We can however, yield any other content until we encounter the first function call.
+    /// in one invocation, we always require all remaining unexecuted function calls to be approved if any
+    /// require approval. Because a function call may also be server-handled (with a matching
+    /// FunctionResultContent arriving later in the stream), all updates from the first non-informational
+    /// function call onward are buffered until the end of the stream before checking approval requirements
+    /// and yielding. Any leading content before the first function call can still be yielded immediately.
     /// </summary>
     [Fact]
-    public async Task FunctionCalsAreBufferedUntilApprovalRequirementEncounteredWhenStreamingAsync()
+    public async Task FunctionCallsAreBufferedUntilEndOfStreamWhenApprovalRequiredWhenStreamingAsync()
     {
         var options = new ChatOptions
         {
@@ -1655,23 +1656,24 @@ public class FunctionInvokingChatClientApprovalsTests
                     Assert.Equal("callId1", approvalRequest1.ToolCall.CallId);
                     Assert.Equal("Func1", ((FunctionCallContent)approvalRequest1.ToolCall).Name);
 
-                    // Third content should have been buffered, since we have not yet encountered a function call that requires approval.
-                    Assert.Equal(4, updateYieldCount);
+                    // Function calls are buffered until the end of the stream so server-handled FCC/FRC pairs
+                    // can be matched before checking approval requirements.
+                    Assert.Equal(5, updateYieldCount);
                     break;
                 case 3:
                     var approvalRequest2 = update.Contents.OfType<ToolApprovalRequestContent>().First();
                     Assert.Equal("callId2", approvalRequest2.ToolCall.CallId);
                     Assert.Equal("Func2", ((FunctionCallContent)approvalRequest2.ToolCall).Name);
 
-                    // Fourth content can be yielded immediately, since it is the first function call that requires approval.
-                    Assert.Equal(4, updateYieldCount);
+                    // Buffered until the end of the stream before yielding approval requests.
+                    Assert.Equal(5, updateYieldCount);
                     break;
                 case 4:
                     var approvalRequest3 = update.Contents.OfType<ToolApprovalRequestContent>().First();
                     Assert.Equal("callId1", approvalRequest3.ToolCall.CallId);
                     Assert.Equal("Func3", ((FunctionCallContent)approvalRequest3.ToolCall).Name);
 
-                    // Fifth content can be yielded immediately, since we previously encountered a function call that requires approval.
+                    // Buffered until the end of the stream before yielding approval requests.
                     Assert.Equal(5, updateYieldCount);
                     break;
             }
@@ -1721,6 +1723,296 @@ public class FunctionInvokingChatClientApprovalsTests
 
         // The function should NOT have been invoked since InformationalOnly was true
         Assert.Equal(0, functionInvokedCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServerHandledApprovalRequiredFunctionCallsAreNotReplacedWithApprovalsAsync(bool streaming)
+    {
+        var functionInvokedCount = 0;
+        var options = new ChatOptions
+        {
+            Tools =
+            [
+                new ApprovalRequiredAIFunction(
+                    AIFunctionFactory.Create(() => { functionInvokedCount++; return "Local Result"; }, "Func1")),
+            ]
+        };
+
+        List<ChatMessage> input = [new ChatMessage(ChatRole.User, "hello")];
+
+        List<ChatMessage> downstreamClientOutput =
+        [
+            new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("callId1", "Func1")]),
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("callId1", "Server Result")]),
+        ];
+
+        List<ChatMessage> expectedOutput =
+        [
+            new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("callId1", "Func1") { InformationalOnly = true }]),
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("callId1", "Server Result")]),
+        ];
+
+        List<ChatMessage> actualOutput;
+        if (streaming)
+        {
+            using var innerClient = new TestChatClient
+            {
+                GetStreamingResponseAsyncCallback = (_, _, _) =>
+                {
+                    var output = CloneInput(downstreamClientOutput);
+                    output.ForEach(m => m.MessageId = Guid.NewGuid().ToString("N"));
+                    return YieldAsync(new ChatResponse(output).ToChatResponseUpdates());
+                }
+            };
+
+            using var service = new FunctionInvokingChatClient(innerClient);
+            List<ChatResponseUpdate> receivedUpdates = [];
+
+            await foreach (var update in service.GetStreamingResponseAsync(new EnumeratedOnceEnumerable<ChatMessage>(CloneInput(input)), options))
+            {
+                // Assert at yield time so we verify FCC is never eagerly wrapped in TARC
+                // and InformationalOnly is already true when the caller observes the update.
+                Assert.DoesNotContain(update.Contents, c => c is ToolApprovalRequestContent);
+                foreach (var fcc in update.Contents.OfType<FunctionCallContent>())
+                {
+                    Assert.True(fcc.InformationalOnly);
+                }
+
+                receivedUpdates.Add(update);
+            }
+
+            actualOutput = receivedUpdates.ToChatResponse().Messages.ToList();
+            AssertExtensions.EqualMessageLists(expectedOutput, actualOutput);
+        }
+        else
+        {
+            actualOutput = await InvokeAndAssertAsync(options, input, downstreamClientOutput, expectedOutput);
+        }
+
+        Assert.Equal(0, functionInvokedCount);
+        var actualFcc = Assert.Single(actualOutput.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
+        Assert.True(actualFcc.InformationalOnly);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServerHandledApprovalRequiredFunctionCallMixedWithLocalAutoFunctionExecutesLocalFunctionAsync(bool streaming)
+    {
+        var approvalFuncInvokedCount = 0;
+        var autoFuncInvokedCount = 0;
+
+        var options = new ChatOptions
+        {
+            Tools =
+            [
+                new ApprovalRequiredAIFunction(
+                    AIFunctionFactory.Create(() => { approvalFuncInvokedCount++; return "Local Approval Result"; }, "ApprovalFunc")),
+                AIFunctionFactory.Create(() => { autoFuncInvokedCount++; return "Local Auto Result"; }, "AutoFunc"),
+            ]
+        };
+
+        List<ChatMessage> input = [new ChatMessage(ChatRole.User, "hello")];
+
+        Queue<List<ChatMessage>> downstreamClientOutput = new(
+        [
+            [
+                new ChatMessage(ChatRole.Assistant,
+                [
+                    new FunctionCallContent("callId1", "ApprovalFunc"),
+                    new FunctionCallContent("callId2", "AutoFunc"),
+                ]),
+                new ChatMessage(ChatRole.Tool,
+                [
+                    new FunctionResultContent("callId1", "Server Result 1"),
+                ]),
+            ],
+            [
+                new ChatMessage(ChatRole.Assistant, "Done"),
+            ],
+        ]);
+
+        List<ChatMessage> expectedOutput =
+        [
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("callId1", "ApprovalFunc") { InformationalOnly = true },
+                new FunctionCallContent("callId2", "AutoFunc"),
+            ]),
+            new ChatMessage(ChatRole.Tool,
+            [
+                new FunctionResultContent("callId1", "Server Result 1"),
+            ]),
+            new ChatMessage(ChatRole.Tool,
+            [
+                new FunctionResultContent("callId2", "Local Auto Result"),
+            ]),
+            new ChatMessage(ChatRole.Assistant, "Done"),
+        ];
+
+        List<ChatMessage> actualOutput = streaming
+            ? await InvokeAndAssertStreamingMultiRoundAsync(options, input, downstreamClientOutput, expectedOutput)
+            : await InvokeAndAssertMultiRoundAsync(options, input, downstreamClientOutput, expectedOutput);
+
+        Assert.Equal(0, approvalFuncInvokedCount);
+        Assert.Equal(1, autoFuncInvokedCount);
+
+        var serverHandledFcc = Assert.Single(actualOutput.SelectMany(m => m.Contents).OfType<FunctionCallContent>(), f => f.CallId == "callId1");
+        Assert.True(serverHandledFcc.InformationalOnly);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServerHandledFunctionCallsMixedWithPendingApprovalFunctionCallOnlyRequestApprovalForPendingCallsAsync(bool streaming)
+    {
+        var serverApprovalInvokedCount = 0;
+        var serverAutoInvokedCount = 0;
+        var pendingApprovalInvokedCount = 0;
+        var pendingAutoInvokedCount = 0;
+
+        var options = new ChatOptions
+        {
+            Tools =
+            [
+                new ApprovalRequiredAIFunction(
+                    AIFunctionFactory.Create(() => { serverApprovalInvokedCount++; return "Local 1"; }, "ServerApprovalFunc")),
+                AIFunctionFactory.Create(() => { serverAutoInvokedCount++; return "Local 2"; }, "ServerAutoFunc"),
+                new ApprovalRequiredAIFunction(
+                    AIFunctionFactory.Create(() => { pendingApprovalInvokedCount++; return "Local 3"; }, "PendingApprovalFunc")),
+                AIFunctionFactory.Create(() => { pendingAutoInvokedCount++; return "Local 4"; }, "PendingAutoFunc"),
+            ]
+        };
+
+        List<ChatMessage> input = [new ChatMessage(ChatRole.User, "hello")];
+
+        List<ChatMessage> downstreamClientOutput =
+        [
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("callId1", "ServerApprovalFunc"),
+                new FunctionCallContent("callId2", "ServerAutoFunc"),
+                new FunctionCallContent("callId3", "PendingApprovalFunc"),
+                new FunctionCallContent("callId4", "PendingAutoFunc"),
+            ]),
+            new ChatMessage(ChatRole.Tool,
+            [
+                new FunctionResultContent("callId1", "Server Result 1"),
+                new FunctionResultContent("callId2", "Server Result 2"),
+            ]),
+        ];
+
+        List<ChatMessage> expectedOutput =
+        [
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("callId1", "ServerApprovalFunc") { InformationalOnly = true },
+                new FunctionCallContent("callId2", "ServerAutoFunc") { InformationalOnly = true },
+                new ToolApprovalRequestContent("ficc_callId3", new FunctionCallContent("callId3", "PendingApprovalFunc")) { RequiresConfirmation = true },
+                new ToolApprovalRequestContent("ficc_callId4", new FunctionCallContent("callId4", "PendingAutoFunc")) { RequiresConfirmation = false },
+            ]),
+            new ChatMessage(ChatRole.Tool,
+            [
+                new FunctionResultContent("callId1", "Server Result 1"),
+                new FunctionResultContent("callId2", "Server Result 2"),
+            ]),
+        ];
+
+        List<ChatMessage> actualOutput = streaming
+            ? await InvokeAndAssertStreamingAsync(options, input, downstreamClientOutput, expectedOutput)
+            : await InvokeAndAssertAsync(options, input, downstreamClientOutput, expectedOutput);
+
+        Assert.Equal(0, serverApprovalInvokedCount);
+        Assert.Equal(0, serverAutoInvokedCount);
+        Assert.Equal(0, pendingApprovalInvokedCount);
+        Assert.Equal(0, pendingAutoInvokedCount);
+
+        var plainFccs = actualOutput.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
+        Assert.Equal(2, plainFccs.Count);
+        Assert.All(plainFccs, fcc => Assert.True(fcc.InformationalOnly));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServerHandledApprovalRequiredFunctionCallWithResultBeforeCallIsNotReplacedWithApprovalAsync(bool streaming)
+    {
+        var functionInvokedCount = 0;
+        var options = new ChatOptions
+        {
+            Tools =
+            [
+                new ApprovalRequiredAIFunction(
+                    AIFunctionFactory.Create(() => { functionInvokedCount++; return "Local Result"; }, "Func1")),
+            ]
+        };
+
+        List<ChatMessage> input = [new ChatMessage(ChatRole.User, "hello")];
+
+        List<ChatMessage> downstreamClientOutput =
+        [
+            new ChatMessage(ChatRole.Assistant, [new TextContent("Leading text")]),
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("callId1", "Server Result")]),
+            new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("callId1", "Func1")]),
+        ];
+
+        List<ChatMessage> expectedOutput =
+        [
+            new ChatMessage(ChatRole.Assistant, [new TextContent("Leading text")]),
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("callId1", "Server Result")]),
+            new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("callId1", "Func1") { InformationalOnly = true }]),
+        ];
+
+        List<ChatMessage> actualOutput;
+        if (streaming)
+        {
+            var updateYieldCount = 0;
+
+            async IAsyncEnumerable<ChatResponseUpdate> YieldInnerClientUpdates(
+                IEnumerable<ChatMessage> contents, ChatOptions? actualOptions, [EnumeratorCancellation] CancellationToken actualCancellationToken)
+            {
+                await Task.Yield();
+                updateYieldCount++;
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [new TextContent("Leading text")]) { MessageId = "m1" };
+                updateYieldCount++;
+                yield return new ChatResponseUpdate(ChatRole.Tool, [new FunctionResultContent("callId1", "Server Result")]) { MessageId = "m2" };
+                updateYieldCount++;
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent("callId1", "Func1")]) { MessageId = "m3" };
+            }
+
+            using var innerClient = new TestChatClient { GetStreamingResponseAsyncCallback = YieldInnerClientUpdates };
+            using var service = new FunctionInvokingChatClient(innerClient);
+
+            List<ChatResponseUpdate> receivedUpdates = [];
+            await foreach (var update in service.GetStreamingResponseAsync(new EnumeratedOnceEnumerable<ChatMessage>(CloneInput(input)), options))
+            {
+                if (receivedUpdates.Count == 0)
+                {
+                    Assert.Equal(1, updateYieldCount);
+                }
+
+                Assert.DoesNotContain(update.Contents, c => c is ToolApprovalRequestContent);
+                foreach (var fcc in update.Contents.OfType<FunctionCallContent>())
+                {
+                    Assert.True(fcc.InformationalOnly);
+                }
+
+                receivedUpdates.Add(update);
+            }
+
+            actualOutput = receivedUpdates.ToChatResponse().Messages.ToList();
+            AssertExtensions.EqualMessageLists(expectedOutput, actualOutput);
+        }
+        else
+        {
+            actualOutput = await InvokeAndAssertAsync(options, input, downstreamClientOutput, expectedOutput);
+        }
+
+        Assert.Equal(0, functionInvokedCount);
+        var actualFcc = Assert.Single(actualOutput.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
+        Assert.True(actualFcc.InformationalOnly);
     }
 
     [Fact]

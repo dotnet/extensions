@@ -456,7 +456,6 @@ public class FunctionInvokingChatClient : DelegatingChatClient
         bool lastIterationHadConversationId = false; // whether the last iteration's response had a ConversationId set
         List<ChatResponseUpdate> updates = []; // updates from the current response
         int consecutiveErrorCount = 0;
-        bool anyToolsRequireApproval = false;
 
         // This is a synthetic ID since we're generating the tool messages instead of getting them from
         // the underlying provider. When emitting the streamed chunks, it's perfectly valid for us to
@@ -531,12 +530,6 @@ public class FunctionInvokingChatClient : DelegatingChatClient
                 PrepareOptionsForLastIteration(ref options);
             }
 
-            // Recompute anyToolsRequireApproval on each iteration because a function may have modified ChatOptions.Tools.
-            anyToolsRequireApproval = AnyToolsRequireApproval(options?.Tools, AdditionalTools);
-
-            AITool[]? approvalRequiredFunctions = null; // available tools that require approval
-            bool hasApprovalRequiringFcc = false;
-            int lastApprovalCheckedFCCIndex = 0;
             int lastYieldedUpdateIndex = 0;
 
             await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
@@ -568,23 +561,15 @@ public class FunctionInvokingChatClient : DelegatingChatClient
                 // 1. Server-handled function calls: The server may yield both a FunctionCallContent and a matching
                 //    FunctionResultContent. We need to see the full stream to detect these pairs and mark the FCCs as
                 //    InformationalOnly so they aren't re-invoked locally.
-                // 2. Approval handling: If any tools require approval, we need to convert all FunctionCallContents into
-                //    approval requests, even those that don't require approval (we otherwise don't have a way to track the
-                //    FCCs to a later turn, in particular when the conversation history is managed by the service / inner client).
-                //    If any FCC _might_ require approval, we hold off on yielding until we know whether any actually do,
-                //    which is either at the end of the stream or the first time we get an FCC that requires approval.
-                //    At that point, we yield all buffered updates, replacing FCCs with approval requests if needed.
+                // 2. Approval handling: If any remaining unexecuted function calls require approval, we need to convert all
+                //    remaining unexecuted FunctionCallContents into approval requests, even those that don't require approval
+                //    (we otherwise don't have a way to track the FCCs to a later turn, in particular when the conversation
+                //    history is managed by the service / inner client). Because an approval-requiring FCC may turn out to be
+                //    server-handled once a matching FunctionResultContent arrives later in the stream, we must wait for the
+                //    full stream to complete and run MarkServerHandledFunctionCalls before deciding whether approval is
+                //    required (matching GetResponseAsync).
                 // Generally, however, such buffering does not meaningfully impact consumption experience, as function
                 // call contents typically come at the end of the streaming sequence.
-                if (anyToolsRequireApproval && approvalRequiredFunctions is null && functionCallContents is { Count: > 0 })
-                {
-                    approvalRequiredFunctions =
-                        (options?.Tools ?? Enumerable.Empty<AITool>())
-                        .Concat(AdditionalTools ?? Enumerable.Empty<AITool>())
-                        .Where(t => t.GetService<ApprovalRequiredAIFunction>() is not null)
-                        .ToArray();
-                }
-
                 if (functionCallContents is not { Count: > 0 })
                 {
                     // If there are no function calls to make yet, we can yield the update as-is.
@@ -594,64 +579,43 @@ public class FunctionInvokingChatClient : DelegatingChatClient
                     {
                         Activity.Current = activity; // workaround for https://github.com/dotnet/runtime/issues/47802
                     }
-                    continue;
                 }
-
-                if (approvalRequiredFunctions is not { Length: > 0 })
-                {
-                    // We have function calls but no approval-required functions. We still need to buffer updates
-                    // from this point on, because the server may also yield a FunctionResultContent for a FCC later
-                    // in the stream, and we need to be able to mark those FCCs as InformationalOnly.
-                    continue;
-                }
-
-                // There are function calls to make, some of which _may_ require approval.
-                Debug.Assert(functionCallContents is { Count: > 0 }, "Expected to have function call contents to check for approval requiring functions.");
-                Debug.Assert(approvalRequiredFunctions is { Length: > 0 }, "Expected to have approval requiring functions to check against function call contents.");
-
-                // Check if any of the function call contents in this update requires approval.
-                (hasApprovalRequiringFcc, lastApprovalCheckedFCCIndex) = CheckForApprovalRequiringFCC(
-                    functionCallContents, approvalRequiredFunctions!, hasApprovalRequiringFcc, lastApprovalCheckedFCCIndex);
-                if (hasApprovalRequiringFcc)
-                {
-                    // If we've encountered a function call content that requires approval,
-                    // we need to ask for approval for all functions, since we cannot mix and match.
-                    // Convert all function call contents into approval requests from the last yielded update index
-                    // and yield all those updates.
-                    for (; lastYieldedUpdateIndex < updates.Count; lastYieldedUpdateIndex++)
-                    {
-                        var updateToYield = updates[lastYieldedUpdateIndex];
-                        if (TryReplaceFunctionCallsWithApprovalRequests(updateToYield.Contents, approvalRequiredFunctions, out var updatedContents))
-                        {
-                            updateToYield.Contents = updatedContents;
-                        }
-
-                        yield return updateToYield;
-                        if (activity is not null)
-                        {
-                            Activity.Current = activity; // workaround for https://github.com/dotnet/runtime/issues/47802
-                        }
-                    }
-
-                    continue;
-                }
-
-                // We don't have any approval requiring function calls yet, but we may receive some in future
-                // so we cannot yield the updates yet. We'll just keep them in the updates list for later.
-                // We will yield the updates as soon as we receive a function call content that requires approval
-                // or when we reach the end of the updates stream.
             }
 
             // Mark any FunctionCallContent as InformationalOnly if the response also contains a matching
-            // FunctionResultContent, as that means the server already handled the call. This is done after the
-            // entire stream has been received so that FCC/FRC pairs can be matched across the full set of updates.
+            // FunctionResultContent, as that means the server already handled the call. This must run after the
+            // entire stream has been received so that FCC/FRC pairs can be matched across the full set of updates,
+            // and before checking approval requirements so server-handled calls are never turned into approval requests
+            // or allowed to block local execution of unexecuted non-approval calls.
             // Any matched FCCs are also removed from functionCallContents so that they won't be invoked locally.
             MarkServerHandledFunctionCalls(updates, functionCallContents);
 
+            // Recompute AnyToolsRequireApproval on each iteration because a function may have modified ChatOptions.Tools.
+            AITool[]? approvalRequiredFunctions = null;
+            bool hasApprovalRequiringFcc = false;
+            if (functionCallContents is { Count: > 0 } && AnyToolsRequireApproval(options?.Tools, AdditionalTools))
+            {
+                approvalRequiredFunctions =
+                    (options?.Tools ?? Enumerable.Empty<AITool>())
+                    .Concat(AdditionalTools ?? Enumerable.Empty<AITool>())
+                    .Where(t => t.GetService<ApprovalRequiredAIFunction>() is not null)
+                    .ToArray();
+
+                hasApprovalRequiringFcc = HasApprovalRequiringFunctionCall(functionCallContents, approvalRequiredFunctions);
+            }
+
             // We need to yield any remaining updates that were not yielded while looping through the streamed updates.
+            // If any remaining non-informational function call requires approval, replace all remaining non-informational
+            // function calls with approval requests before yielding.
             for (; lastYieldedUpdateIndex < updates.Count; lastYieldedUpdateIndex++)
             {
                 var updateToYield = updates[lastYieldedUpdateIndex];
+                if (hasApprovalRequiringFcc &&
+                    TryReplaceFunctionCallsWithApprovalRequests(updateToYield.Contents, approvalRequiredFunctions!, out var updatedContents))
+                {
+                    updateToYield.Contents = updatedContents;
+                }
+
                 yield return updateToYield;
                 if (activity is not null)
                 {
@@ -1654,40 +1618,24 @@ public class FunctionInvokingChatClient : DelegatingChatClient
     }
 
     /// <summary>
-    /// Check if any of the provided <paramref name="functionCallContents"/> require approval.
-    /// Supports checking from a provided index up to the end of the list, to allow efficient incremental checking
-    /// when streaming.
+    /// Gets whether any of the provided <paramref name="functionCallContents"/> require approval.
     /// </summary>
-    private static (bool hasApprovalRequiringFcc, int lastApprovalCheckedFCCIndex) CheckForApprovalRequiringFCC(
-        List<FunctionCallContent>? functionCallContents,
-        AITool[] approvalRequiredFunctions,
-        bool hasApprovalRequiringFcc,
-        int lastApprovalCheckedFCCIndex)
+    private static bool HasApprovalRequiringFunctionCall(
+        List<FunctionCallContent> functionCallContents,
+        AITool[] approvalRequiredFunctions)
     {
-        // If we already found an approval requiring FCC, we can skip checking the rest.
-        if (hasApprovalRequiringFcc)
+        foreach (var fcc in functionCallContents)
         {
-            Debug.Assert(functionCallContents is not null, "functionCallContents must not be null here, since we have already encountered approval requiring functionCallContents");
-            return (true, functionCallContents!.Count);
-        }
-
-        if (functionCallContents is not null)
-        {
-            for (; lastApprovalCheckedFCCIndex < functionCallContents.Count; lastApprovalCheckedFCCIndex++)
+            foreach (var arf in approvalRequiredFunctions)
             {
-                var fcc = functionCallContents![lastApprovalCheckedFCCIndex];
-                foreach (var arf in approvalRequiredFunctions)
+                if (string.Equals(arf.Name, fcc.Name, StringComparison.Ordinal))
                 {
-                    if (arf.Name == fcc.Name)
-                    {
-                        hasApprovalRequiringFcc = true;
-                        break;
-                    }
+                    return true;
                 }
             }
         }
 
-        return (hasApprovalRequiringFcc, lastApprovalCheckedFCCIndex);
+        return false;
     }
 
     /// <summary>
