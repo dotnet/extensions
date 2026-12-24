@@ -101,6 +101,33 @@ public abstract class ResultStoreTester
     }
 
     [Fact]
+    public async Task FailedWriteDoesNotBreakReads()
+    {
+        SkipIfNotConfigured();
+
+        IEvaluationResultStore resultStore = CreateResultStore();
+        Assert.NotNull(resultStore);
+
+        string newExecutionName = $"Test Execution {Path.GetRandomFileName()}";
+        await resultStore.WriteResultsAsync([CreateTestResult(ScenarioName(0), IterationName(0), newExecutionName)]);
+
+        // NaN can't be written as JSON, so serializing this result throws.
+        ScenarioRunResult unserializable = CreateTestResult(ScenarioName(0), IterationName(1), newExecutionName);
+        unserializable.EvaluationResult.Metrics["numeric"] = new NumericMetric("numeric", value: double.NaN);
+        _ = await Assert.ThrowsAnyAsync<ArgumentException>(
+            async () => await resultStore.WriteResultsAsync([unserializable]));
+
+        List<ScenarioRunResult> results = [];
+        await foreach (ScenarioRunResult result in resultStore.ReadResultsAsync(newExecutionName))
+        {
+            results.Add(result);
+        }
+
+        ScenarioRunResult single = Assert.Single(results);
+        Assert.Equal(IterationName(0), single.IterationName);
+    }
+
+    [Fact]
     public async Task IterationNamesAreOrderedNumerically()
     {
         SkipIfNotConfigured();
