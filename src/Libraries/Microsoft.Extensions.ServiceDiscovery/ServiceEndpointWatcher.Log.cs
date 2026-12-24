@@ -38,5 +38,8 @@ partial class ServiceEndpointWatcher
 
         [LoggerMessage(4, LogLevel.Error, "Error resolving endpoints for service '{ServiceName}'.", EventName = "ResolutionFailed")]
         public static partial void ResolutionFailed(ILogger logger, Exception exception, string serviceName);
+
+        [LoggerMessage(5, LogLevel.Debug, "Endpoint resolution was cancelled for service '{ServiceName}'.", EventName = "ResolutionCancelled")]
+        public static partial void ResolutionCancelled(ILogger logger, string serviceName);
     }
 }
