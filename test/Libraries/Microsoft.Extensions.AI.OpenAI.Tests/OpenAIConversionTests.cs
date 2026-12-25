@@ -2091,6 +2091,31 @@ public class OpenAIConversionTests
     }
 
     [Fact]
+    public void AsOpenAIResponse_WithCachedAndReasoningTokenCounts_PopulatesUsageDetails()
+    {
+        var chatResponse = new ChatResponse(new ChatMessage(ChatRole.Assistant, "Hello"))
+        {
+            Usage = new UsageDetails
+            {
+                InputTokenCount = 100,
+                OutputTokenCount = 50,
+                TotalTokenCount = 150,
+                CachedInputTokenCount = 80,
+                ReasoningTokenCount = 30,
+            },
+        };
+
+        var openAIResponse = chatResponse.AsOpenAIResponseResult();
+
+        Assert.NotNull(openAIResponse.Usage);
+        Assert.Equal(100, openAIResponse.Usage.InputTokenCount);
+        Assert.Equal(50, openAIResponse.Usage.OutputTokenCount);
+        Assert.Equal(150, openAIResponse.Usage.TotalTokenCount);
+        Assert.Equal(80, openAIResponse.Usage.InputTokenDetails.CachedTokenCount);
+        Assert.Equal(30, openAIResponse.Usage.OutputTokenDetails.ReasoningTokenCount);
+    }
+
+    [Fact]
     public void AsOpenAIResponse_WithBasicChatResponse_CreatesValidOpenAIResponse()
     {
         var chatResponse = new ChatResponse(new ChatMessage(ChatRole.Assistant, "Hello, world!"))

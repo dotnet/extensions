@@ -1748,10 +1748,11 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                 InputTokenCount = (int?)usageDetails.InputTokenCount ?? 0,
                 OutputTokenCount = (int?)usageDetails.OutputTokenCount ?? 0,
                 TotalTokenCount = (int?)usageDetails.TotalTokenCount ?? 0,
-                InputTokenDetails = new(),
-                OutputTokenDetails = new(),
+                InputTokenDetails = new() { CachedTokenCount = (int?)usageDetails.CachedInputTokenCount ?? 0 },
+                OutputTokenDetails = new() { ReasoningTokenCount = (int?)usageDetails.ReasoningTokenCount ?? 0 },
             };
 
+            // Also honor the AdditionalCounts keys that were used before UsageDetails had dedicated properties for these counts.
             if (usageDetails.AdditionalCounts is { } additionalCounts)
             {
                 if (additionalCounts.TryGetValue($"{nameof(ResponseTokenUsage.InputTokenDetails)}.{nameof(ResponseInputTokenUsageDetails.CachedTokenCount)}", out int? cachedTokenCount))
