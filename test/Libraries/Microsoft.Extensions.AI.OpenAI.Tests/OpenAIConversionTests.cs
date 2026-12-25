@@ -1873,6 +1873,29 @@ public class OpenAIConversionTests
     }
 
     [Fact]
+    public async Task AsOpenAIStreamingChatCompletionUpdatesAsync_WithFunctionCallsInSeparateUpdates_AssignsDistinctIndexes()
+    {
+        // Clients such as the Responses client yield each function call in its own update.
+        ChatResponseUpdate[] updates =
+        [
+            new(ChatRole.Assistant, [new FunctionCallContent("call-1", "Function1", new Dictionary<string, object?> { ["param1"] = "value1" })]) { ResponseId = "response-123" },
+            new(ChatRole.Assistant, [new FunctionCallContent("call-2", "Function2", new Dictionary<string, object?> { ["param2"] = "value2" })]) { ResponseId = "response-123" },
+            new(ChatRole.Assistant, [new FunctionCallContent("call-3", "Function3"), new FunctionCallContent("call-4", "Function4")]) { ResponseId = "response-123" },
+        ];
+
+        var result = new List<StreamingChatCompletionUpdate>();
+        await foreach (var update in CreateAsyncEnumerable(updates).AsOpenAIStreamingChatCompletionUpdatesAsync())
+        {
+            result.Add(update);
+        }
+
+        Assert.Equal(3, result.Count);
+        var toolCalls = result.SelectMany(u => u.ToolCallUpdates).ToList();
+        Assert.Equal(["call-1", "call-2", "call-3", "call-4"], toolCalls.Select(t => t.ToolCallId));
+        Assert.Equal([0, 1, 2, 3], toolCalls.Select(t => t.Index));
+    }
+
+    [Fact]
     public async Task AsOpenAIStreamingChatCompletionUpdatesAsync_WithMixedContent_IncludesAllContent()
     {
         var responseUpdate = new ChatResponseUpdate(ChatRole.Assistant,

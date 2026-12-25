@@ -137,6 +137,10 @@ public static class MicrosoftExtensionsAIChatExtensions
     {
         _ = Throw.IfNull(responseUpdates);
 
+        // Consumers of the chat completions streaming format merge tool call deltas by index, so each
+        // tool call needs an index that is unique across the whole stream, not just within one update.
+        Dictionary<string, int> toolCallIndexes = new(StringComparer.Ordinal);
+
         await foreach (var update in responseUpdates.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (update.RawRepresentation is StreamingChatCompletionUpdate streamingUpdate)
@@ -152,9 +156,9 @@ public static class MicrosoftExtensionsAIChatExtensions
                     (int?)usageContent.Details.TotalTokenCount ?? 0) :
                 null;
 
-            var toolCallUpdates = update.Contents.OfType<FunctionCallContent>().Select((fcc, index) =>
+            var toolCallUpdates = update.Contents.OfType<FunctionCallContent>().Select(fcc =>
                 OpenAIChatModelFactory.StreamingChatToolCallUpdate(
-                    index,
+                    GetToolCallIndex(toolCallIndexes, fcc.CallId),
                     fcc.CallId,
                     functionName: fcc.Name,
                     functionArgumentsUpdate: new(JsonSerializer.SerializeToUtf8Bytes(fcc.Arguments, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>))))))
@@ -169,6 +173,17 @@ public static class MicrosoftExtensionsAIChatExtensions
                 createdAt: update.CreatedAt ?? default,
                 model: update.ModelId,
                 usage: usage);
+        }
+
+        static int GetToolCallIndex(Dictionary<string, int> indexes, string callId)
+        {
+            if (!indexes.TryGetValue(callId, out int index))
+            {
+                index = indexes.Count;
+                indexes[callId] = index;
+            }
+
+            return index;
         }
     }
 
