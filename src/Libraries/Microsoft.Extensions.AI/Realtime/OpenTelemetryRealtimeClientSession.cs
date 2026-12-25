@@ -305,7 +305,7 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
     {
         if (activity is { IsAllDataRequested: true } && outputModalities is { Count: > 0 })
         {
-            _ = activity.AddTag(OpenTelemetryConsts.GenAI.Realtime.ReceivedModalities, $"[{string.Join(", ", outputModalities.Select(m => $"\"{m}\""))}]");
+            _ = activity.AddTag(OpenTelemetryConsts.GenAI.Realtime.ReceivedModalities, outputModalities.ToArray());
         }
     }
 
@@ -588,7 +588,7 @@ internal sealed partial class OpenTelemetryRealtimeClientSession : IRealtimeClie
 
                     if (options.OutputModalities is { Count: > 0 } modalities)
                     {
-                        _ = activity.AddTag(OpenTelemetryConsts.GenAI.Realtime.OutputModalities, $"[{string.Join(", ", modalities.Select(m => $"\"{m}\""))}]");
+                        _ = activity.AddTag(OpenTelemetryConsts.GenAI.Realtime.OutputModalities, modalities.ToArray());
                     }
 
                     if (EnableSensitiveData)

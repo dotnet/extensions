@@ -127,7 +127,8 @@ public class OpenTelemetryRealtimeClientTests
         // Realtime-specific attributes
         Assert.Equal("conversation", activity.GetTagItem("gen_ai.realtime.session_kind"));
         Assert.Equal("alloy", activity.GetTagItem("gen_ai.realtime.voice"));
-        Assert.Equal("""["text", "audio"]""", activity.GetTagItem("gen_ai.realtime.output_modalities"));
+        Assert.Equal(new[] { "text", "audio" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.realtime.output_modalities")));
+        Assert.Equal(new[] { "text" }, Assert.IsType<string[]>(activity.GetTagItem("gen_ai.realtime.received_modalities")));
 
         // Response attributes
         Assert.Equal("resp_12345", activity.GetTagItem("gen_ai.response.id"));
