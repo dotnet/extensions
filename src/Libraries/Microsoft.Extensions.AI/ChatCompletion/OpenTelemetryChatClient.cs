@@ -47,6 +47,69 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
 
     private JsonSerializerOptions _jsonSerializerOptions;
 
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="update"/> carries new, non-empty model output.
+    /// </summary>
+    /// <remarks>
+    /// Matches the OpenTelemetry GenAI definition of a chunk: text, refusals, reasoning (including opaque
+    /// payloads), audio, images, or tool-call names or arguments. Updates that carry only a role, usage,
+    /// identifiers, a finish reason, or empty content are not chunks. Annotation-only content, ID-only
+    /// hosted tool progress, and provider errors are not chunks either.
+    /// </remarks>
+    private static bool IsOutputChunk(ChatResponseUpdate update)
+    {
+        IList<AIContent> contents = update.Contents;
+        for (int i = 0; i < contents.Count; i++)
+        {
+            if (IsOutputContent(contents[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsOutputContent(AIContent? content) => content switch
+    {
+        null or UsageContent => false,
+
+        // Provider errors are not model output, but refusals are surfaced as ErrorContent and are.
+        ErrorContent error => IsRefusal(error) && !string.IsNullOrEmpty(error.Message),
+        TextContent text => !string.IsNullOrEmpty(text.Text),
+        TextReasoningContent reasoning => !string.IsNullOrEmpty(reasoning.Text) || !string.IsNullOrEmpty(reasoning.ProtectedData),
+
+        // Base64Data inspects the encoded payload without decoding a data-URI-backed instance into bytes.
+        DataContent data => !data.Base64Data.IsEmpty,
+
+        // Hosted tool progress events carry only the call ID until the call produces queries or code.
+        WebSearchToolCallContent webSearch => webSearch.Queries is { Count: > 0 },
+        ImageGenerationToolCallContent => false,
+        CodeInterpreterToolCallContent codeInterpreter => HasOutputContent(codeInterpreter.Inputs),
+
+        // A bare AIContent carries only annotations or a raw representation, not output.
+        _ => content.GetType() != typeof(AIContent),
+    };
+
+    private static bool IsRefusal(ErrorContent error) =>
+        string.Equals(error.ErrorCode, "Refusal", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasOutputContent(IList<AIContent>? contents)
+    {
+        if (contents is not null)
+        {
+            for (int i = 0; i < contents.Count; i++)
+            {
+                if (IsOutputContent(contents[i]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Initializes a new instance of the <see cref="OpenTelemetryChatClient"/> class.</summary>
     /// <param name="innerClient">The underlying <see cref="IChatClient"/>.</param>
     /// <param name="logger">The <see cref="ILogger"/> to use for emitting any logging data from the client.</param>
@@ -220,11 +283,19 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
                     throw;
                 }
 
+                // A chunk is a stream event carrying new, non-empty output. Role-only, usage-only,
+                // and other metadata updates are not chunks, so they must not start or advance the
+                // time-to-first-chunk / time-per-output-chunk measurements.
+                // https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/registry/attributes/gen-ai.md#gen-ai-response-time-to-first-chunk
+                // Classify only when the result is needed: chunk metrics are enabled, or an activity is
+                // still waiting for its first chunk. Otherwise skip the work entirely.
+                bool isOutputChunk =
+                    (recordChunkHistograms || (activity is not null && timeToFirstChunk is null)) &&
+                    IsOutputChunk(update);
+
                 if (recordChunkHistograms)
                 {
                     Debug.Assert(stopwatch is not null, "stopwatch should have been initialized when recordChunkHistograms is true");
-                    TimeSpan currentElapsed = stopwatch!.Elapsed;
-                    double delta = (currentElapsed - lastChunkElapsed).TotalSeconds;
 
                     if (!responseModelSet && update.ModelId is string modelId)
                     {
@@ -232,23 +303,29 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
                         responseModelSet = true;
                     }
 
-                    if (isFirstChunk)
+                    if (isOutputChunk)
                     {
-                        isFirstChunk = false;
-                        timeToFirstChunk = delta;
-                        if (_timeToFirstChunkHistogram.Enabled)
-                        {
-                            _timeToFirstChunkHistogram.Record(delta, chunkMetricTags);
-                        }
-                    }
-                    else if (_timePerOutputChunkHistogram.Enabled)
-                    {
-                        _timePerOutputChunkHistogram.Record(delta, chunkMetricTags);
-                    }
+                        TimeSpan currentElapsed = stopwatch!.Elapsed;
+                        double delta = (currentElapsed - lastChunkElapsed).TotalSeconds;
 
-                    lastChunkElapsed = currentElapsed;
+                        if (isFirstChunk)
+                        {
+                            isFirstChunk = false;
+                            timeToFirstChunk = delta;
+                            if (_timeToFirstChunkHistogram.Enabled)
+                            {
+                                _timeToFirstChunkHistogram.Record(delta, chunkMetricTags);
+                            }
+                        }
+                        else if (_timePerOutputChunkHistogram.Enabled)
+                        {
+                            _timePerOutputChunkHistogram.Record(delta, chunkMetricTags);
+                        }
+
+                        lastChunkElapsed = currentElapsed;
+                    }
                 }
-                else if (activity is not null && timeToFirstChunk is null)
+                else if (isOutputChunk && activity is not null && timeToFirstChunk is null)
                 {
                     Debug.Assert(stopwatch is not null, "stopwatch should have been initialized when activity is not null");
                     timeToFirstChunk = stopwatch!.Elapsed.TotalSeconds;
