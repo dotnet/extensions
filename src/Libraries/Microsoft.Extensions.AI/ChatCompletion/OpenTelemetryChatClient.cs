@@ -87,6 +87,12 @@ public sealed partial class OpenTelemetryChatClient : DelegatingChatClient
         ImageGenerationToolCallContent => false,
         CodeInterpreterToolCallContent codeInterpreter => HasOutputContent(codeInterpreter.Inputs),
 
+        // Hosted tool results can be emitted with no outputs, e.g. a web search result when sources weren't requested.
+        WebSearchToolResultContent webSearchResult => HasOutputContent(webSearchResult.Outputs),
+        CodeInterpreterToolResultContent codeInterpreterResult => HasOutputContent(codeInterpreterResult.Outputs),
+        ImageGenerationToolResultContent imageGenerationResult => HasOutputContent(imageGenerationResult.Outputs),
+        McpServerToolResultContent mcpResult => HasOutputContent(mcpResult.Outputs),
+
         // A bare AIContent carries only annotations or a raw representation, not output.
         _ => content.GetType() != typeof(AIContent),
     };

@@ -1630,6 +1630,104 @@ public class OpenTelemetryChatClientTests
     }
 
     [Fact]
+    public async Task StreamingTimeToFirstChunk_IgnoresEmptyHostedToolResults()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetStreamingResponseAsyncCallback = CallbackAsync,
+        };
+
+        async static IAsyncEnumerable<ChatResponseUpdate> CallbackAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            // Hosted tool results without outputs, e.g. a web search result when sources weren't requested.
+            yield return new ChatResponseUpdate { Contents = [new WebSearchToolResultContent("ws_1")] };
+            yield return new ChatResponseUpdate { Contents = [new WebSearchToolResultContent("ws_1") { Outputs = [] }] };
+            yield return new ChatResponseUpdate { Contents = [new CodeInterpreterToolResultContent("ci_1")] };
+            yield return new ChatResponseUpdate { Contents = [new ImageGenerationToolResultContent("ig_1") { Outputs = [] }] };
+            yield return new ChatResponseUpdate { Contents = [new McpServerToolResultContent("mcp_1")] };
+            await Task.Delay(800, cancellationToken);
+            yield return new ChatResponseUpdate { Contents = [new WebSearchToolResultContent("ws_1") { Outputs = [new UriContent(new Uri("https://example.com/result"), "text/html")] }] };
+            yield return new ChatResponseUpdate { Contents = [new CodeInterpreterToolResultContent("ci_1") { Outputs = [new TextContent("42")] }] };
+        }
+
+        using var chatClient = innerClient
+            .AsBuilder()
+            .UseOpenTelemetry(null, sourceName)
+            .Build();
+
+        using var timeToFirstChunkCollector = new MetricCollector<double>(null, sourceName, "gen_ai.client.operation.time_to_first_chunk");
+        using var timePerOutputChunkCollector = new MetricCollector<double>(null, sourceName, "gen_ai.client.operation.time_per_output_chunk");
+
+        await foreach (var update in chatClient.GetStreamingResponseAsync([new(ChatRole.User, "Hello")]))
+        {
+            // consume all updates
+        }
+
+        var activity = Assert.Single(activities);
+        var timeToFirstChunk = Assert.IsType<double>(activity.GetTagItem("gen_ai.response.time_to_first_chunk"));
+        Assert.True(timeToFirstChunk >= 0.5, $"Expected empty hosted tool results to be ignored, but time to first chunk was {timeToFirstChunk} seconds.");
+
+        var ttfcMeasurements = timeToFirstChunkCollector.GetMeasurementSnapshot();
+        Assert.Single(ttfcMeasurements);
+        Assert.True(ttfcMeasurements[0].Value >= 0.5, $"Expected empty hosted tool results to be ignored, but time to first chunk was {ttfcMeasurements[0].Value} seconds.");
+
+        // Only the two results that carry outputs are chunks, so one interval is recorded.
+        Assert.Single(timePerOutputChunkCollector.GetMeasurementSnapshot());
+    }
+
+    [Fact]
+    public async Task StreamingTimeToFirstChunk_OmittedWhenOnlyEmptyHostedToolResultsReceived()
+    {
+        var sourceName = Guid.NewGuid().ToString();
+        var activities = new List<Activity>();
+        using var tracerProvider = OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddSource(sourceName)
+            .AddInMemoryExporter(activities)
+            .Build();
+
+        using var innerClient = new TestChatClient
+        {
+            GetStreamingResponseAsyncCallback = CallbackAsync,
+        };
+
+        async static IAsyncEnumerable<ChatResponseUpdate> CallbackAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate { Contents = [new WebSearchToolResultContent("ws_1")] };
+            yield return new ChatResponseUpdate { Contents = [new CodeInterpreterToolResultContent("ci_1") { Outputs = [] }] };
+            yield return new ChatResponseUpdate { Contents = [new ImageGenerationToolResultContent("ig_1")] };
+            yield return new ChatResponseUpdate { Contents = [new McpServerToolResultContent("mcp_1") { Outputs = [] }] };
+        }
+
+        using var chatClient = innerClient
+            .AsBuilder()
+            .UseOpenTelemetry(null, sourceName)
+            .Build();
+
+        using var timeToFirstChunkCollector = new MetricCollector<double>(null, sourceName, "gen_ai.client.operation.time_to_first_chunk");
+        using var timePerOutputChunkCollector = new MetricCollector<double>(null, sourceName, "gen_ai.client.operation.time_per_output_chunk");
+
+        await foreach (var update in chatClient.GetStreamingResponseAsync([new(ChatRole.User, "Hello")]))
+        {
+            // consume all updates
+        }
+
+        var activity = Assert.Single(activities);
+        Assert.Null(activity.GetTagItem("gen_ai.response.time_to_first_chunk"));
+        Assert.Empty(timeToFirstChunkCollector.GetMeasurementSnapshot());
+        Assert.Empty(timePerOutputChunkCollector.GetMeasurementSnapshot());
+    }
+
+    [Fact]
     public async Task StreamingResponse_PassesUpdatesThroughWhenChunkTelemetryDisabled()
     {
         // No tracer provider or metric collector listens to this source, so no chunk classification is needed.
