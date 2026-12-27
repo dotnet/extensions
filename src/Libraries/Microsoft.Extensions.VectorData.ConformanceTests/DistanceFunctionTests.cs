@@ -42,6 +42,29 @@ public abstract class DistanceFunctionTests<TKey>(DistanceFunctionTests<TKey>.Fi
     public virtual Task ManhattanDistance()
         => Test(DistanceFunction.ManhattanDistance, 0, 2, 3, [0, 1, 2]);
 
+    [Fact]
+    public virtual Task ScoreThreshold_with_non_invariant_culture()
+        => TestCulture.RunAsync(async () =>
+        {
+            using var collection = fixture.CreateCollection(fixture.TestStore.DefaultDistanceFunction);
+            await collection.EnsureCollectionDeletedAsync();
+            await collection.EnsureCollectionExistsAsync();
+
+            // TestScoreThreshold uses the score of the second result as the threshold,
+            // so the second vector is chosen to have a fractional score.
+            List<SearchRecord> records =
+            [
+                new() { Key = fixture.GenerateNextKey<TKey>(), Int = 1, Vector = new([1, 0, 0, 0]) },
+                new() { Key = fixture.GenerateNextKey<TKey>(), Int = 2, Vector = new([0.25f, 0.5f, 0, 0]) },
+                new() { Key = fixture.GenerateNextKey<TKey>(), Int = 3, Vector = new([-1, 0, 0, 0]) }
+            ];
+
+            await collection.UpsertAsync(records);
+            await fixture.TestStore.WaitForDataAsync(collection, records.Count, vectorSize: 4);
+
+            await TestScoreThreshold(collection);
+        });
+
     protected virtual async Task Test(
         string distanceFunction,
         double expectedExactMatchScore,

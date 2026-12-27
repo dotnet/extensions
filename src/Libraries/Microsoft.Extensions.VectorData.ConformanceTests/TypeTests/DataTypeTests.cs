@@ -148,6 +148,60 @@ public abstract class DataTypeTests<TKey, TRecord>(DataTypeTests<TKey, TRecord>.
             ? Task.CompletedTask
             : Test<int?>("NullableInt", 8, 9);
 
+    #region Non-invariant culture
+
+    // These call the regular tests, so that they also apply any provider-specific overrides.
+
+    [Fact]
+    public virtual Task Float_with_non_invariant_culture()
+        => TestCulture.RunAsync(Float);
+
+    [Fact]
+    public virtual Task Double_with_non_invariant_culture()
+        => TestCulture.RunAsync(Double);
+
+    [Fact]
+    public virtual Task Decimal_with_non_invariant_culture()
+        => TestCulture.RunAsync(Decimal);
+
+    [Fact]
+    public virtual Task Negative_int_with_non_invariant_culture()
+        => fixture.UnsupportedDefaultTypes.Contains(typeof(int))
+            ? Task.CompletedTask
+            : TestCulture.RunAsync(() => Test<int>("Int", -8, 9));
+
+    [Fact]
+    public virtual Task Contains_over_inline_double_array_with_non_invariant_culture()
+        => fixture.UnsupportedDefaultTypes.Contains(typeof(double))
+            ? Task.CompletedTask
+            : TestCulture.RunAsync(async () =>
+            {
+                await fixture.Collection.DeleteAsync([fixture.MainRecordKey, fixture.OtherRecordKey, fixture.NullRecordKey]);
+                await fixture.TestStore.WaitForDataAsync(fixture.Collection, recordCount: 0);
+
+                // If 8.5 is formatted as "8,5", the filter can still be valid but match 5 instead of 8.5.
+                var property = typeof(TRecord).GetProperty(nameof(DefaultRecord.Double))!;
+                await InsertData(property, mainValue: 8.5d, otherValue: 5d);
+
+                // r => new[] { 8.5, 10.5 }.Contains(r.Double)
+                var lambdaParameter = Expression.Parameter(typeof(TRecord), "r");
+                var filter = Expression.Lambda<Func<TRecord, bool>>(
+                    Expression.Call(
+                        typeof(Enumerable),
+                        nameof(Enumerable.Contains),
+                        [typeof(double)],
+                        Expression.NewArrayInit(typeof(double), Expression.Constant(8.5d), Expression.Constant(10.5d)),
+                        Expression.Property(lambdaParameter, property)),
+                    lambdaParameter);
+
+                await fixture.TestStore.WaitForDataAsync(fixture.Collection, filter: filter, recordCount: 1);
+                var result = (await fixture.Collection.SearchAsync(fixture.Vector, top: 100, new() { Filter = filter }).SingleAsync()).Record;
+
+                Assert.Equal(fixture.MainRecordKey, result.Key);
+            });
+
+    #endregion
+
     protected virtual async Task Test<TTestType>(
         string propertyName,
         TTestType mainValue,
