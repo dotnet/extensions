@@ -373,6 +373,9 @@ public class OpenAISpeechToTextClientTests
         // Ogg: OggS container header (RFC 3533)
         { new byte[] { (byte)'O', (byte)'g', (byte)'g', (byte)'S', 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, "audio.ogg" },
 
+        // FLAC: fLaC stream marker followed by a STREAMINFO metadata block header
+        { new byte[] { (byte)'f', (byte)'L', (byte)'a', (byte)'C', 0x80, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x00 }, "audio.flac" },
+
         // Unknown bytes: defaults to mp3
         { new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C }, "audio.mp3" },
     };
