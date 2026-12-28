@@ -248,6 +248,13 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
             return "ogg";
         }
 
+        // FLAC: "fLaC" stream marker at offset 0.
+        if (header.Length >= 4 &&
+            header.Slice(0, 4).SequenceEqual("fLaC"u8))
+        {
+            return "flac";
+        }
+
         // MP3: ID3v2 tag at offset 0.
         if (header.Length >= 3 &&
             header.Slice(0, 3).SequenceEqual("ID3"u8))
