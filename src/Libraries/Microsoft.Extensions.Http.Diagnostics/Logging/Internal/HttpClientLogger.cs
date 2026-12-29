@@ -17,7 +17,7 @@ using Microsoft.Shared.Pools;
 
 namespace Microsoft.Extensions.Http.Logging;
 
-internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
+internal sealed class HttpClientLogger : IHttpClientAsyncLogger
 {
     private const string SyncLoggingExceptionMessage = "Synchronous logging is not supported";
 
@@ -58,8 +58,6 @@ internal sealed class HttpClientLogger : IHttpClientAsyncLogger, IDisposable
         _enrichers = enrichers.Where(static x => x is not null).ToArray();
         _state = new ReloadableState<State>(CreateState(options));
     }
-
-    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(
         options.LogRequestStart,

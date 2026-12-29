@@ -15,11 +15,9 @@ namespace Microsoft.Extensions.Http.Logging.Internal;
 /// while a single request always observes a consistent set of settings.
 /// </summary>
 /// <typeparam name="T">The immutable snapshot type.</typeparam>
-internal sealed class ReloadableState<T> : IDisposable
+internal sealed class ReloadableState<T>
     where T : class
 {
-    private readonly IDisposable? _optionsChangeRegistration;
-    private volatile bool _disposed;
     private T _current;
 
     public ReloadableState(IOptionsMonitor<LoggingOptions> optionsMonitor, Func<LoggingOptions, T> createState, string? serviceKey = null)
@@ -28,7 +26,12 @@ internal sealed class ReloadableState<T> : IDisposable
 
         // Rebuild the snapshot when the options for this instance change. The callback receives the
         // name of the changed options instance, so keyed instances only rebuild for their own client.
-        _optionsChangeRegistration = optionsMonitor.OnChange((_, name) =>
+        // The registration is intentionally not kept for disposal: the consumers of this type are
+        // DI singletons whose lifetime is tied to the singleton IOptionsMonitor, so the subscription
+        // lives exactly as long as it is needed (same pattern as NamedOptionsCache in
+        // Microsoft.Extensions.Http.Resilience). Making these types IDisposable instead would
+        // trigger CA2000 at every direct instantiation in tests and benchmarks.
+        _ = optionsMonitor.OnChange((_, name) =>
         {
             if (name == (serviceKey ?? Options.Options.DefaultName))
             {
@@ -43,15 +46,4 @@ internal sealed class ReloadableState<T> : IDisposable
     }
 
     public T Current => Volatile.Read(ref _current);
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _optionsChangeRegistration?.Dispose();
-    }
 }

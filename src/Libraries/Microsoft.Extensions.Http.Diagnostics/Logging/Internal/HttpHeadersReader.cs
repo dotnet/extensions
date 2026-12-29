@@ -13,7 +13,7 @@ using Microsoft.Extensions.Telemetry.Internal;
 
 namespace Microsoft.Extensions.Http.Logging.Internal;
 
-internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
+internal sealed class HttpHeadersReader : IHttpHeadersReader
 {
     private readonly IHttpHeadersRedactor _redactor;
     private readonly ReloadableState<State> _state;
@@ -23,8 +23,6 @@ internal sealed class HttpHeadersReader : IHttpHeadersReader, IDisposable
         _redactor = redactor;
         _state = new ReloadableState<State>(optionsMonitor, CreateState, serviceKey);
     }
-
-    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(
         options.RequestHeadersDataClasses.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),

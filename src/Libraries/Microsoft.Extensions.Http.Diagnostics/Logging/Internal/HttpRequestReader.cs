@@ -17,7 +17,7 @@ using Microsoft.Shared.Pools;
 
 namespace Microsoft.Extensions.Http.Logging.Internal;
 
-internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
+internal sealed class HttpRequestReader : IHttpRequestReader
 {
     private readonly IHttpRouteFormatter _routeFormatter;
     private readonly IHttpRouteParser _httpRouteParser;
@@ -62,8 +62,6 @@ internal sealed class HttpRequestReader : IHttpRequestReader, IDisposable
 
         _state = new ReloadableState<State>(CreateState(options));
     }
-
-    public void Dispose() => _state.Dispose();
 
     private static State CreateState(LoggingOptions options) => new(options);
 
