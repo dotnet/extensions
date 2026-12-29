@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Compliance.Classification;
 using Microsoft.Extensions.Compliance.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Diagnostics;
 using Microsoft.Extensions.Http.Logging.Test.Internal;
@@ -701,5 +702,138 @@ public class AcceptanceTests
         state.Should().ContainValue(loggedBodyString);
         state.Should().ContainValue("Request Value");
         state.Should().ContainValue("Request Value 2,Request Value 3");
+    }
+
+    [Fact]
+    public async Task AddHttpClientLogging_LoggingOptionsReload_AppliesChangedOptions()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["HttpClientLogging:LogBody"] = "false",
+                ["HttpClientLogging:LogContentHeaders"] = "true",
+                ["HttpClientLogging:RequestBodyContentTypes:0"] = "application/json",
+                ["HttpClientLogging:ResponseBodyContentTypes:0"] = "application/json",
+            })
+            .Build();
+
+        await using var sp = new ServiceCollection()
+            .AddFakeLogging()
+            .AddFakeRedaction()
+            .AddExtendedHttpClientLogging(config.GetSection("HttpClientLogging"))
+            .BlockRemoteCall()
+            .BuildServiceProvider();
+
+        using var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient();
+        using var httpRequestMessage = new HttpRequestMessage
+        {
+            Method = HttpMethod.Get,
+            RequestUri = new Uri($"{_unreachableRequestUri}?secret=abc"),
+        };
+        httpRequestMessage.Headers.Add("X-Test-Header", "Request Value");
+
+        using var _ = await httpClient.SendAsync(httpRequestMessage);
+        var collector = sp.GetFakeLogCollector();
+        var logRecord = collector.GetSnapshot().Single(l => l.Category == LoggingCategory);
+        var state = logRecord.StructuredState;
+        state.Should().NotBeNull();
+        state!.Should().NotContain(kvp => kvp.Key == HttpClientLoggingTagNames.ResponseBody);
+        state.Should().NotContain(kvp => kvp.Key == HttpClientLoggingTagNames.UrlQuery);
+        state.Should().NotContain(kvp => kvp.Key == $"{HttpClientLoggingTagNames.RequestHeaderPrefix}x-test-header");
+        state.Should().NotContain(kvp => kvp.Key == $"{HttpClientLoggingTagNames.ResponseHeaderPrefix}content-type");
+
+        config["HttpClientLogging:LogBody"] = "true";
+        config["HttpClientLogging:RequestHeadersDataClasses:X-Test-Header"] = "None";
+        config["HttpClientLogging:ResponseHeadersDataClasses:Content-Type"] = "None";
+        config["HttpClientLogging:RequestQueryParametersDataClasses:secret"] = "None";
+        config.Reload();
+
+        collector.Clear();
+        using var httpRequestMessage2 = new HttpRequestMessage
+        {
+            Method = HttpMethod.Get,
+            RequestUri = new Uri($"{_unreachableRequestUri}?secret=abc"),
+        };
+        httpRequestMessage2.Headers.Add("X-Test-Header", "Request Value");
+
+        using var response2 = await httpClient.SendAsync(httpRequestMessage2);
+        logRecord = collector.GetSnapshot().Single(l => l.Category == LoggingCategory);
+        state = logRecord.StructuredState;
+        state.Should().NotBeNull();
+        state!.Should().ContainSingle(kvp => kvp.Key == HttpClientLoggingTagNames.ResponseBody);
+        state.Should().ContainSingle(kvp => kvp.Key == HttpClientLoggingTagNames.UrlQuery).Which.Value.Should().Be("secret=abc");
+        state.Should().ContainSingle(kvp => kvp.Key == $"{HttpClientLoggingTagNames.RequestHeaderPrefix}x-test-header").Which.Value.Should().Be("Request Value");
+        state.Should().ContainSingle(kvp => kvp.Key == $"{HttpClientLoggingTagNames.ResponseHeaderPrefix}content-type").Which.Value.Should().Be("application/json");
+    }
+
+    [Fact]
+    public async Task AddHttpClientLogging_NamedClient_LoggingOptionsReload_AppliesChangedOptions()
+    {
+        const string RequestPath = "https://fake.com/v1/unit/999/users/123";
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["HttpClientLogging:LogBody"] = "false",
+                ["HttpClientLogging:RequestBodyContentTypes:0"] = "application/json",
+                ["HttpClientLogging:ResponseBodyContentTypes:0"] = "application/json",
+                ["HttpClientLogging:RouteParameterDataClasses:userId"] = "Microsoft.Extensions.Compliance.Testing.FakeTaxonomy:PrivateData",
+                ["HttpClientLogging:RequestPathParameterRedactionMode"] = "Strict",
+            })
+            .Build();
+
+        await using var sp = new ServiceCollection()
+            .AddFakeLogging()
+            .AddFakeRedaction(o => o.RedactionFormat = "REDACTED:{0}")
+            .AddHttpClient("api")
+            .AddExtendedHttpClientLogging(config.GetSection("HttpClientLogging"))
+            .Services
+            .BlockRemoteCall()
+            .BuildServiceProvider();
+
+        using var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient("api");
+        var requestContext = sp.GetRequiredService<IOutgoingRequestContext>();
+
+        requestContext.SetRequestMetadata(new RequestMetadata
+        {
+            RequestRoute = "/v1/unit/{unitId}/users/{userId}"
+        });
+
+        using var httpRequestMessage = new HttpRequestMessage
+        {
+            Method = HttpMethod.Get,
+            RequestUri = new Uri(RequestPath),
+        };
+
+        using var _ = await httpClient.SendAsync(httpRequestMessage);
+        var collector = sp.GetFakeLogCollector();
+        var logRecord = collector.GetSnapshot().Single(l => l.Category == LoggingCategory);
+        var state = logRecord.StructuredState;
+        state.Should().NotBeNull();
+        state!.Single(kvp => kvp.Key == HttpClientLoggingTagNames.Path).Value.Should().Be("v1/unit/REDACTED/users/REDACTED:123");
+        state.Should().NotContain(kvp => kvp.Key == HttpClientLoggingTagNames.ResponseBody);
+
+        config["HttpClientLogging:LogBody"] = "true";
+        config["HttpClientLogging:RequestPathParameterRedactionMode"] = "None";
+        config.Reload();
+
+        collector.Clear();
+        requestContext.SetRequestMetadata(new RequestMetadata
+        {
+            RequestRoute = "/v1/unit/{unitId}/users/{userId}"
+        });
+
+        using var httpRequestMessage2 = new HttpRequestMessage
+        {
+            Method = HttpMethod.Get,
+            RequestUri = new Uri(RequestPath),
+        };
+
+        using var response2 = await httpClient.SendAsync(httpRequestMessage2);
+        logRecord = collector.GetSnapshot().Single(l => l.Category == LoggingCategory);
+        state = logRecord.StructuredState;
+        state.Should().NotBeNull();
+        state!.Single(kvp => kvp.Key == HttpClientLoggingTagNames.Path).Value.Should().Be("/v1/unit/999/users/123");
+        state.Should().ContainSingle(kvp => kvp.Key == HttpClientLoggingTagNames.ResponseBody);
     }
 }
