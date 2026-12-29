@@ -144,6 +144,7 @@ public sealed class ImageGeneratingChatClient : DelegatingChatClient
         private readonly IImageGenerator _imageGenerator;
         private readonly DataContentHandling _dataContentHandling;
         private readonly HashSet<string> _toolNames = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _replacedCallIds = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<AIContent>> _imageContentByCallId = [];
         private readonly Dictionary<string, AIContent> _imageContentById = new(StringComparer.OrdinalIgnoreCase);
         private ImageGenerationOptions? _imageGenerationOptions;
@@ -334,6 +335,7 @@ public sealed class ImageGeneratingChatClient : DelegatingChatClient
                     if (functionCall.Name != nameof(GetImagesForEdit))
                     {
                         newContents.Add(new ImageGenerationToolCallContent(functionCall.CallId));
+                        _ = _replacedCallIds.Add(functionCall.CallId);
                     }
                 }
                 else if (content is FunctionResultContent functionResult &&
@@ -353,6 +355,17 @@ public sealed class ImageGeneratingChatClient : DelegatingChatClient
 
                     // Remove the mapping as it's no longer needed
                     _ = _imageContentByCallId.Remove(functionResult.CallId);
+                }
+                else if (content is FunctionResultContent failedResult &&
+                    _replacedCallIds.Contains(failedResult.CallId))
+                {
+                    // No image was produced. The FunctionCallContent has already been replaced, so the FunctionResultContent
+                    // must be as well, or it would be left in the history without a matching call.
+                    newContents ??= CopyList(contents, i);
+                    newContents.Add(new ImageGenerationToolResultContent(failedResult.CallId)
+                    {
+                        Outputs = [new ErrorContent(failedResult.Result?.ToString())]
+                    });
                 }
                 else
                 {
