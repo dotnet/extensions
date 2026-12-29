@@ -235,6 +235,110 @@ public class DistributedCachingChatClientTest
         Assert.Equal("A good result", result2.Text);
     }
 
+    [Fact]
+    public async Task PollingForBackgroundResponseReturnsFinishedResultAsync()
+    {
+        // Arrange
+        ResponseContinuationToken token = ResponseContinuationToken.FromBytes(new byte[] { 1, 2, 3 });
+        var innerCallCount = 0;
+        using var testClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = delegate
+            {
+                // The response is ready on the third call. Until then, there's only a token.
+                return Task.FromResult(++innerCallCount < 3 ?
+                    new ChatResponse { ContinuationToken = token } :
+                    new ChatResponse(new ChatMessage(ChatRole.Assistant, "A good result")));
+            }
+        };
+        using var outer = new DistributedCachingChatClient(testClient, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options
+        };
+
+        ChatOptions options = new() { ContinuationToken = token };
+
+        // Act/Assert: Unfinished results aren't cached, so identical polls still reach the inner client
+        Assert.NotNull((await outer.GetResponseAsync([], options)).ContinuationToken);
+        Assert.NotNull((await outer.GetResponseAsync([], options)).ContinuationToken);
+
+        var result = await outer.GetResponseAsync([], options);
+        Assert.Null(result.ContinuationToken);
+        Assert.Equal("A good result", result.Text);
+        Assert.Equal(3, innerCallCount);
+    }
+
+    [Fact]
+    public async Task DoesNotCacheUnfinishedBackgroundResponseAsync()
+    {
+        // Arrange
+        var innerCallCount = 0;
+        using var testClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = delegate
+            {
+                return Task.FromResult(++innerCallCount == 1 ?
+                    new ChatResponse { ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1, 2, 3 }) } :
+                    new ChatResponse(new ChatMessage(ChatRole.Assistant, "A good result")));
+            }
+        };
+        using var outer = new DistributedCachingChatClient(testClient, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options
+        };
+
+        ChatOptions options = new() { AllowBackgroundResponses = true };
+
+        // Act/Assert: The unfinished response isn't cached
+        Assert.NotNull((await outer.GetResponseAsync("abc", options)).ContinuationToken);
+        Assert.Equal("A good result", (await outer.GetResponseAsync("abc", options)).Text);
+        Assert.Equal(2, innerCallCount);
+
+        // Act/Assert: The finished one is
+        Assert.Equal("A good result", (await outer.GetResponseAsync("abc", options)).Text);
+        Assert.Equal(2, innerCallCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamingOnlyCachesFinishedBackgroundResponseAsync(bool coalesce)
+    {
+        // Arrange
+        ResponseContinuationToken token = ResponseContinuationToken.FromBytes(new byte[] { 1, 2, 3 });
+        var innerCallCount = 0;
+        using var testClient = new TestChatClient
+        {
+            GetStreamingResponseAsyncCallback = delegate
+            {
+                // Every update has a token except the last one of a finished response.
+                List<ChatResponseUpdate> updates = [new(ChatRole.Assistant, "A good ") { ContinuationToken = token }];
+                if (++innerCallCount > 1)
+                {
+                    updates.Add(new(ChatRole.Assistant, "result"));
+                }
+
+                return ToAsyncEnumerableAsync(Task.CompletedTask, updates);
+            }
+        };
+        using var outer = new DistributedCachingChatClient(testClient, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+            CoalesceStreamingUpdates = coalesce
+        };
+
+        ChatOptions options = new() { AllowBackgroundResponses = true };
+
+        // Act/Assert: The unfinished response isn't cached
+        Assert.Equal("A good ", (await outer.GetStreamingResponseAsync("abc", options).ToChatResponseAsync()).Text);
+        Assert.Equal("A good result", (await outer.GetStreamingResponseAsync("abc", options).ToChatResponseAsync()).Text);
+        Assert.Equal(2, innerCallCount);
+
+        // Act/Assert: The finished one is
+        Assert.Equal("A good result", (await outer.GetStreamingResponseAsync("abc", options).ToChatResponseAsync()).Text);
+        Assert.Equal(2, innerCallCount);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

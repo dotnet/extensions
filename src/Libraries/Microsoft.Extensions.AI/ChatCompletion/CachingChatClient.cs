@@ -64,7 +64,12 @@ public abstract class CachingChatClient : DelegatingChatClient
         if (await ReadCacheAsync(cacheKey, cancellationToken) is not { } result)
         {
             result = await base.GetResponseAsync(messages, options, cancellationToken);
-            await WriteCacheAsync(cacheKey, result, cancellationToken);
+
+            // A continuation token means the response isn't finished yet, so there's no final result to store.
+            if (result.ContinuationToken is null)
+            {
+                await WriteCacheAsync(cacheKey, result, cancellationToken);
+            }
         }
 
         return result;
@@ -110,7 +115,10 @@ public abstract class CachingChatClient : DelegatingChatClient
                 }
 
                 // Write the captured items to the cache as a non-streaming result.
-                await WriteCacheAsync(cacheKey, capturedItems.ToChatResponse(), cancellationToken);
+                if (IsFinished(capturedItems))
+                {
+                    await WriteCacheAsync(cacheKey, capturedItems.ToChatResponse(), cancellationToken);
+                }
             }
         }
         else
@@ -137,9 +145,16 @@ public abstract class CachingChatClient : DelegatingChatClient
                 }
 
                 // Write the captured items to the cache.
-                await WriteCacheStreamingAsync(cacheKey, capturedItems, cancellationToken);
+                if (IsFinished(capturedItems))
+                {
+                    await WriteCacheStreamingAsync(cacheKey, capturedItems, cancellationToken);
+                }
             }
         }
+
+        // The updates of a background response have a continuation token, except for the last one.
+        static bool IsFinished(List<ChatResponseUpdate> updates) =>
+            updates.Count == 0 || updates[updates.Count - 1].ContinuationToken is null;
     }
 
     /// <summary>Computes a cache key for the specified values.</summary>
