@@ -315,4 +315,50 @@ public class ChatResponseTests
         Assert.Equal("value1", update2.AdditionalProperties?["key1"]);
         Assert.Equal(42, update2.AdditionalProperties?["key2"]);
     }
+
+    [Fact]
+    public void ToChatResponseUpdates_NoMessages()
+    {
+        ResponseContinuationToken token = ResponseContinuationToken.FromBytes(new byte[] { 1, 2, 3 });
+        ChatResponse response = new()
+        {
+            ResponseId = "12345",
+            ConversationId = "someConversation",
+            ModelId = "someModel",
+            FinishReason = ChatFinishReason.ContentFilter,
+            CreatedAt = new DateTimeOffset(2024, 11, 10, 9, 20, 0, TimeSpan.Zero),
+            ContinuationToken = token,
+        };
+
+        ChatResponseUpdate update = Assert.Single(response.ToChatResponseUpdates());
+        Assert.Equal("12345", update.ResponseId);
+        Assert.Equal("someConversation", update.ConversationId);
+        Assert.Equal("someModel", update.ModelId);
+        Assert.Equal(ChatFinishReason.ContentFilter, update.FinishReason);
+        Assert.Equal(new DateTimeOffset(2024, 11, 10, 9, 20, 0, TimeSpan.Zero), update.CreatedAt);
+        Assert.Same(token, update.ContinuationToken);
+    }
+
+    [Fact]
+    public void ToChatResponseUpdates_NoMessages_UsageAndDetailsShareOneUpdate()
+    {
+        UsageDetails usage = new() { TotalTokenCount = 42 };
+        ChatResponse response = new()
+        {
+            ResponseId = "12345",
+            Usage = usage,
+            AdditionalProperties = new() { ["key1"] = "value1" },
+        };
+
+        ChatResponseUpdate update = Assert.Single(response.ToChatResponseUpdates());
+        Assert.Equal("12345", update.ResponseId);
+        Assert.Equal("value1", update.AdditionalProperties?["key1"]);
+        Assert.Same(usage, Assert.IsType<UsageContent>(Assert.Single(update.Contents)).Details);
+    }
+
+    [Fact]
+    public void ToChatResponseUpdates_EmptyResponse_ProducesNoUpdates()
+    {
+        Assert.Empty(new ChatResponse().ToChatResponseUpdates());
+    }
 }

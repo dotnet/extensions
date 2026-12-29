@@ -121,8 +121,16 @@ public class ChatResponse
     /// <returns>An array of <see cref="ChatResponseUpdate" /> instances that can be used to represent this <see cref="ChatResponse" />.</returns>
     public ChatResponseUpdate[] ToChatResponseUpdates()
     {
+        int messageCount = _messages?.Count ?? 0;
+
+        // The response-level details are normally carried by the message updates.
+        // Without any messages, the extra update needs to carry them instead.
+        bool extraHasDetails = messageCount == 0 &&
+            (ConversationId is not null || FinishReason is not null || ModelId is not null ||
+             ResponseId is not null || CreatedAt is not null || ContinuationToken is not null);
+
         ChatResponseUpdate? extra = null;
-        if (AdditionalProperties is not null || Usage is not null)
+        if (AdditionalProperties is not null || Usage is not null || extraHasDetails)
         {
             extra = new ChatResponseUpdate
             {
@@ -133,9 +141,18 @@ public class ChatResponse
             {
                 extra.Contents.Add(new UsageContent(usage));
             }
+
+            if (extraHasDetails)
+            {
+                extra.ConversationId = ConversationId;
+                extra.FinishReason = FinishReason;
+                extra.ModelId = ModelId;
+                extra.ResponseId = ResponseId;
+                extra.CreatedAt = CreatedAt;
+                extra.ContinuationToken = ContinuationToken;
+            }
         }
 
-        int messageCount = _messages?.Count ?? 0;
         var updates = new ChatResponseUpdate[messageCount + (extra is not null ? 1 : 0)];
 
         int i;
