@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -530,5 +531,74 @@ public class ImageGeneratingChatClientTests
             var usageContent = Assert.IsType<UsageContent>(contents[2]);
             Assert.Equal(5, usageContent.Details.InputTokenCount);
         }
+    }
+
+    [Theory]
+    [InlineData("no-image", false)]
+    [InlineData("no-image", true)]
+    [InlineData("exception", false)]
+    [InlineData("exception", true)]
+    [InlineData("unknown-image", false)]
+    [InlineData("unknown-image", true)]
+    public async Task FailedImageGeneration_ReplacesFunctionResultWithErrorAsync(string failure, bool streaming)
+    {
+        // Arrange
+        var callId = "test-call-id";
+        var functionCall = failure == "unknown-image" ?
+            new FunctionCallContent(callId, "EditImage", new Dictionary<string, object?> { ["prompt"] = "a cat", ["imageId"] = "missing" }) :
+            new FunctionCallContent(callId, "GenerateImage", new Dictionary<string, object?> { ["prompt"] = "a cat" });
+
+        int calls = 0;
+        ChatResponse GetNextResponse() => new(new ChatMessage(ChatRole.Assistant, ++calls == 1 ? [functionCall] : [new TextContent("Sorry.")]));
+
+        using var innerClient = new TestChatClient
+        {
+            GetResponseAsyncCallback = (messages, options, cancellationToken) => Task.FromResult(GetNextResponse()),
+            GetStreamingResponseAsyncCallback = (messages, options, cancellationToken) => GetUpdatesAsync(),
+        };
+
+        async IAsyncEnumerable<ChatResponseUpdate> GetUpdatesAsync()
+        {
+            await Task.Yield();
+            foreach (var update in GetNextResponse().ToChatResponseUpdates())
+            {
+                yield return update;
+            }
+        }
+
+        using var imageGenerator = new TestImageGenerator
+        {
+            GenerateImagesAsyncCallback = (request, options, cancellationToken) => failure == "exception" ?
+                throw new InvalidOperationException("Rejected.") :
+                Task.FromResult(new ImageGenerationResponse([])),
+        };
+
+        using var client = innerClient.AsBuilder().UseImageGeneration(imageGenerator).UseFunctionInvocation().Build();
+        var chatOptions = new ChatOptions { Tools = [new HostedImageGenerationTool()] };
+
+        // Act
+        var response = streaming ?
+            await client.GetStreamingResponseAsync("test", chatOptions).ToChatResponseAsync() :
+            await client.GetResponseAsync("test", chatOptions);
+
+        // Assert: The call and its result are both replaced, so neither is left without the other.
+        var contents = response.Messages.SelectMany(m => m.Contents).ToList();
+        Assert.Equal(3, contents.Count);
+        Assert.Equal(callId, Assert.IsType<ImageGenerationToolCallContent>(contents[0]).CallId);
+
+        var result = Assert.IsType<ImageGenerationToolResultContent>(contents[1]);
+        Assert.Equal(callId, result.CallId);
+        Assert.NotNull(result.Outputs);
+        var error = Assert.IsType<ErrorContent>(Assert.Single(result.Outputs));
+        Assert.Equal(
+            failure switch
+            {
+                "no-image" => "No image was generated.",
+                "unknown-image" => "No image found with: missing",
+                _ => "Error: Function failed.",
+            },
+            error.Message);
+
+        Assert.Equal("Sorry.", Assert.IsType<TextContent>(contents[2]).Text);
     }
 }
