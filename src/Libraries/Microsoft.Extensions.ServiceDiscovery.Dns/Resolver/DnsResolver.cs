@@ -99,7 +99,9 @@ internal sealed partial class DnsResolver : IDnsResolver, IDisposable
                         //
                         //         A Target of "." means that the service is decidedly not
                         //         available at this domain.
-                        if (additional.Name.Equals(target) && (additional.Type == QueryType.A || additional.Type == QueryType.AAAA))
+                        if (additional.Name.Equals(target) &&
+                            ((additional.Type == QueryType.A && additional.Data.Length == IPv4Length) ||
+                             (additional.Type == QueryType.AAAA && additional.Data.Length == IPv6Length)))
                         {
                             addresses.Add(new AddressResult(response.CreatedAt.AddSeconds(additional.Ttl), new IPAddress(additional.Data.Span)));
                         }
@@ -738,7 +740,8 @@ internal sealed partial class DnsResolver : IDnsResolver, IDisposable
             (ushort transactionId, int length) = EncodeQuestion(memory, dnsSafeName, queryType);
 
             using var socket = new Socket(serverEndPoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            await socket.SendToAsync(memory.Slice(0, length), SocketFlags.None, serverEndPoint, cancellationToken).ConfigureAwait(false);
+            await socket.ConnectAsync(serverEndPoint, cancellationToken).ConfigureAwait(false);
+            await socket.SendAsync(memory.Slice(0, length), SocketFlags.None, cancellationToken).ConfigureAwait(false);
 
             DnsDataReader responseReader;
             DnsMessageHeader header;

@@ -34,4 +34,29 @@ public class ResolveServiceTests : LoopbackDnsTestBase
         AddressResult addressResult = Assert.Single(result.Addresses);
         Assert.Equal(address, addressResult.Address);
     }
+
+    [Fact]
+    public async Task ResolveService_IgnoresMalformedAdditionalAddressRecords()
+    {
+        IPAddress validAddress = IPAddress.Parse("172.213.245.111");
+        EncodedDomainName targetName = new([
+            "www"u8.ToArray(),
+            "example"u8.ToArray(),
+            "com"u8.ToArray(),
+        ]);
+        _ = DnsServer.ProcessUdpRequest(builder =>
+        {
+            builder.Answers.AddService("_s0._tcp.example.com", 3600, 1, 2, 8080, "www.example.com");
+            builder.Additionals.Add(new DnsResourceRecord(targetName, QueryType.A, QueryClass.Internet, 3600, new byte[] { 1, 2, 3 }));
+            builder.Additionals.Add(new DnsResourceRecord(targetName, QueryType.AAAA, QueryClass.Internet, 3600, new byte[] { 1, 2, 3, 4 }));
+            builder.Additionals.AddAddress("www.example.com", 3600, validAddress);
+            return Task.CompletedTask;
+        });
+
+        ServiceResult[] results = await Resolver.ResolveServiceAsync("_s0._tcp.example.com");
+
+        ServiceResult result = Assert.Single(results);
+        AddressResult addressResult = Assert.Single(result.Addresses);
+        Assert.Equal(validAddress, addressResult.Address);
+    }
 }
