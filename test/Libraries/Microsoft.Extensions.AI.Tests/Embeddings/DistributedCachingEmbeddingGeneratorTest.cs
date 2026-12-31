@@ -400,6 +400,113 @@ public class DistributedCachingEmbeddingGeneratorTest
         Assert.Single(_storage.Keys);
     }
 
+    [Fact]
+    public async Task PreservesUsageAndAdditionalPropertiesForMultipleInputsAsync()
+    {
+        // Arrange
+        var innerCallCount = 0;
+        using var testGenerator = new TestEmbeddingGenerator
+        {
+            GenerateAsyncCallback = (values, options, cancellationToken) =>
+            {
+                innerCallCount++;
+                var list = values.ToList();
+                var embeddings = list.Select(v => new Embedding<float>(new float[] { v.Length, innerCallCount }));
+                return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(embeddings)
+                {
+                    Usage = new UsageDetails { InputTokenCount = list.Count * 3, TotalTokenCount = list.Count * 3 },
+                    AdditionalProperties = new() { ["request-id"] = $"req-{innerCallCount}" },
+                });
+            },
+        };
+        using var outer = new DistributedCachingEmbeddingGenerator<string, Embedding<float>>(testGenerator, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+        };
+
+        // Act 1: Multiple uncached inputs
+        var result1 = await outer.GenerateAsync(["a", "bb"]);
+
+        // Assert 1
+        Assert.Equal(1, innerCallCount);
+        Assert.Equal(2, result1.Count);
+        Assert.NotNull(result1.Usage);
+        Assert.Equal(6, result1.Usage.InputTokenCount);
+        Assert.Equal(6, result1.Usage.TotalTokenCount);
+        Assert.NotNull(result1.AdditionalProperties);
+        Assert.Equal("req-1", result1.AdditionalProperties["request-id"]);
+
+        // Act 2: Partially cached batch (1 cached + 1 uncached)
+        var result2 = await outer.GenerateAsync(["a", "ccc"]);
+
+        // Assert 2
+        Assert.Equal(2, innerCallCount);
+        Assert.Equal(2, result2.Count);
+        Assert.NotNull(result2.Usage);
+        Assert.Equal(3, result2.Usage.InputTokenCount);
+        Assert.Equal(3, result2.Usage.TotalTokenCount);
+        Assert.NotNull(result2.AdditionalProperties);
+        Assert.Equal("req-2", result2.AdditionalProperties["request-id"]);
+
+        // Act 3: Fully cached batch
+        var result3 = await outer.GenerateAsync(["a", "bb"]);
+
+        // Assert 3
+        Assert.Equal(2, innerCallCount);
+        Assert.Equal(2, result3.Count);
+        Assert.Null(result3.Usage);
+        Assert.Null(result3.AdditionalProperties);
+    }
+
+    [Theory]
+    [InlineData(new string[] { "a" }, 0)]
+    [InlineData(new string[] { "a" }, 2)]
+    [InlineData(new string[] { "a", "b" }, 1)]
+    [InlineData(new string[] { "a", "b" }, 3)]
+    public async Task ThrowsWhenInnerGeneratorReturnsWrongEmbeddingCountAsync(string[] inputs, int returnedCount)
+    {
+        // Arrange
+        using var testGenerator = new TestEmbeddingGenerator
+        {
+            GenerateAsyncCallback = (values, options, cancellationToken) =>
+            {
+                var embeddings = Enumerable.Range(0, returnedCount).Select(i => new Embedding<float>(new float[] { i }));
+                return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(embeddings));
+            },
+        };
+        using var outer = new DistributedCachingEmbeddingGenerator<string, Embedding<float>>(testGenerator, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+        };
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outer.GenerateAsync(inputs));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ThrowsWhenInnerGeneratorReturnsNullEmbeddingAsync(int inputCount)
+    {
+        // Arrange
+        string[] inputs = Enumerable.Range(0, inputCount).Select(i => $"input{i}").ToArray();
+        using var testGenerator = new TestEmbeddingGenerator
+        {
+            GenerateAsyncCallback = (values, options, cancellationToken) =>
+            {
+                var embeddings = values.Select(_ => (Embedding<float>)null!);
+                return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(embeddings));
+            },
+        };
+        using var outer = new DistributedCachingEmbeddingGenerator<string, Embedding<float>>(testGenerator, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+        };
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outer.GenerateAsync(inputs));
+    }
+
     private static void AssertEmbeddingsEqual(Embedding<float> expected, Embedding<float> actual)
     {
         Assert.Equal(expected.CreatedAt, actual.CreatedAt);
