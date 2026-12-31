@@ -27,6 +27,7 @@ public partial class ChatClientStructuredOutputExtensionsTests
             ModelId = "someModel",
             RawRepresentation = new object(),
             Usage = new(),
+            ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1, 2, 3 }),
         };
 
         using var client = new TestChatClient
@@ -84,6 +85,7 @@ public partial class ChatClientStructuredOutputExtensionsTests
         Assert.Equal(expectedResponse.ModelId, response.ModelId);
         Assert.Same(expectedResponse.RawRepresentation, response.RawRepresentation);
         Assert.Same(expectedResponse.Usage, response.Usage);
+        Assert.Same(expectedResponse.ContinuationToken, response.ContinuationToken);
 
         // TryGetResult returns the same value
         Assert.True(response.TryGetResult(out var tryGetResultOutput));
