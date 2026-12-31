@@ -340,6 +340,26 @@ public class OpenAITextToSpeechClientTests
         Assert.Equal(15, usage.Details.TotalTokenCount);
     }
 
+    [Fact]
+    public async Task GetAudioAsync_OptionsModelIdIgnored_ReportsAudioClientModelId()
+    {
+        const string Input = """
+                {
+                    "model": "tts-1",
+                    "input": "Hello world",
+                    "voice": "alloy"
+                }
+                """;
+
+        using VerbatimHttpHandler handler = new(Input, "fake-audio-bytes");
+        using HttpClient httpClient = new(handler);
+        using ITextToSpeechClient client = CreateTextToSpeechClient(httpClient, "tts-1");
+
+        var response = await client.GetAudioAsync("Hello world", new TextToSpeechOptions { ModelId = "tts-1-hd" });
+
+        Assert.Equal("tts-1", response.ModelId);
+    }
+
     private static ITextToSpeechClient CreateTextToSpeechClient(HttpClient httpClient, string modelId) =>
         new OpenAIClient(new ApiKeyCredential("apikey"), new OpenAIClientOptions { Transport = new HttpClientPipelineTransport(httpClient) })
             .GetAudioClient(modelId)

@@ -68,6 +68,7 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
             var translation = (await _audioClient.TranslateAudioAsync(audioSpeechStream, filename, ToOpenAITranslationOptions(options), cancellationToken).ConfigureAwait(false)).Value;
 
             response.Contents = [new TextContent(translation.Text)];
+            response.ModelId = _metadata.DefaultModelId;
             response.RawRepresentation = translation;
 
             int segmentCount = translation.Segments.Count;
@@ -82,6 +83,7 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
             var transcription = (await _audioClient.TranscribeAudioAsync(audioSpeechStream, filename, ToOpenAITranscriptionOptions(options), cancellationToken).ConfigureAwait(false)).Value;
 
             response.Contents = [new TextContent(transcription.Text)];
+            response.ModelId = _metadata.DefaultModelId;
             response.RawRepresentation = transcription;
 
             int segmentCount = transcription.Segments.Count;
@@ -136,7 +138,7 @@ internal sealed class OpenAISpeechToTextClient : ISpeechToTextClient
             {
                 SpeechToTextResponseUpdate result = new()
                 {
-                    ModelId = options?.ModelId,
+                    ModelId = _metadata.DefaultModelId,
                     RawRepresentation = update,
                 };
 

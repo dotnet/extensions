@@ -348,6 +348,31 @@ public class OpenAISpeechToTextClientTests
         Assert.Equal(0, usage.Details.InputTextTokenCount);
     }
 
+    [Fact]
+    public async Task GetTextAsync_OptionsModelIdIgnored_ReportsAudioClientModelId()
+    {
+        const string Input = """
+                {
+                    "model": "gpt-4o-transcribe"
+                }
+                """;
+
+        const string Output = """
+                {
+                    "text": "Hello world."
+                }
+                """;
+
+        using VerbatimMultiPartHttpHandler handler = new(Input, Output) { ExpectedRequestUriContains = "audio/transcriptions" };
+        using HttpClient httpClient = new(handler);
+        using ISpeechToTextClient client = CreateSpeechToTextClient(httpClient, "gpt-4o-transcribe");
+
+        using var audioSpeechStream = GetAudioStream();
+        var response = await client.GetTextAsync(audioSpeechStream, new SpeechToTextOptions { ModelId = "whisper-1" });
+
+        Assert.Equal("gpt-4o-transcribe", response.ModelId);
+    }
+
     private static ISpeechToTextClient CreateSpeechToTextClient(HttpClient httpClient, string modelId) =>
         new OpenAIClient(new ApiKeyCredential("apikey"), new OpenAIClientOptions { Transport = new HttpClientPipelineTransport(httpClient) })
             .GetAudioClient(modelId)
