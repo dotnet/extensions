@@ -71,7 +71,7 @@ internal sealed class OpenAITextToSpeechClient : ITextToSpeechClient
 
         return new TextToSpeechResponse([new DataContent(result.Value.ToMemory(), mediaType)])
         {
-            ModelId = options?.ModelId ?? _metadata.DefaultModelId,
+            ModelId = _metadata.DefaultModelId,
             RawRepresentation = result,
         };
     }
@@ -119,7 +119,7 @@ internal sealed class OpenAITextToSpeechClient : ITextToSpeechClient
                     {
                         Kind = TextToSpeechResponseUpdateKind.AudioUpdating,
                         Contents = [new DataContent(deltaUpdate.AudioBytes.ToMemory(), mediaType)],
-                        ModelId = options?.ModelId ?? _metadata.DefaultModelId,
+                        ModelId = _metadata.DefaultModelId,
                         RawRepresentation = deltaUpdate,
                     };
                     break;
@@ -128,7 +128,7 @@ internal sealed class OpenAITextToSpeechClient : ITextToSpeechClient
                     var sessionClose = new TextToSpeechResponseUpdate
                     {
                         Kind = TextToSpeechResponseUpdateKind.SessionClose,
-                        ModelId = options?.ModelId ?? _metadata.DefaultModelId,
+                        ModelId = _metadata.DefaultModelId,
                         RawRepresentation = doneUpdate,
                     };
 
