@@ -37,6 +37,7 @@ public class ChatResponse<T> : ChatResponse
     {
         _serializerOptions = Throw.IfNull(serializerOptions);
         AdditionalProperties = response.AdditionalProperties;
+        ContinuationToken = response.ContinuationToken;
         ConversationId = response.ConversationId;
         CreatedAt = response.CreatedAt;
         FinishReason = response.FinishReason;
