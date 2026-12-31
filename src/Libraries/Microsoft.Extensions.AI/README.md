@@ -34,6 +34,8 @@ Or directly in the C# project file:
 
 Refer to the [Microsoft.Extensions.AI libraries documentation](https://learn.microsoft.com/dotnet/ai/microsoft-extensions-ai) for more information and API usage examples.
 
+When sensitive-data telemetry is enabled, chat and realtime message telemetry includes supported content using explicit telemetry fields. Other built-in content is represented by its type and an empty object, rather than serializing arbitrary provider-specific properties. Custom content types can still use configured `JsonSerializerOptions`, including custom converters; applications control which data those custom serializers expose. This does not change chat-history serialization or Trace logging.
+
 ## Feedback & Contributing
 
 We welcome feedback and contributions in [our GitHub repo](https://github.com/dotnet/extensions).

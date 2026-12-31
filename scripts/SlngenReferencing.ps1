@@ -55,4 +55,4 @@ if ($NamesString -eq "") {
 }
 
 Write-Host "Caching is referenced in the following projects [ $NamesStringSpace ]"
-powershell $SlnGenScriptPath -Keywords $NamesString -NoLaunch -OutSln "$RepoRoot\SDK-Referencing.sln"
+powershell $SlnGenScriptPath -Keywords $NamesString -OutSln "$RepoRoot\SDK-Referencing.sln"
