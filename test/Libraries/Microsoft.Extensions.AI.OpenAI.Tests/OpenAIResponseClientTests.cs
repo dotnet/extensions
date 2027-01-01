@@ -5400,6 +5400,131 @@ public class OpenAIResponseClientTests
         Assert.Equal("String processed", response.Text);
     }
 
+    public static TheoryData<object, string> ToolCallResult_AIContent_MemberData => new()
+    {
+        {
+            new TextContent("Result text"),
+            """[{"type":"input_text","text":"Result text"}]"""
+        },
+        {
+            new DataContent("data:image/png;base64,iVBORw0KGgo="),
+            """[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]"""
+        },
+        {
+            new DataContent("data:application/pdf;base64,cGRmZGF0YQ==") { Name = "report.pdf" },
+            """[{"type":"input_file","file_data":"data:application/pdf;base64,cGRmZGF0YQ==","filename":"report.pdf"}]"""
+        },
+        {
+            new HostedFileContent("file-abc123") { MediaType = "image/png", Name = "result.png" },
+            """[{"type":"input_image","file_id":"file-abc123","filename":"result.png"}]"""
+        },
+        {
+            new List<AIContent>
+            {
+                new TextContent("Text result: "),
+                new UriContent(new Uri("https://example.com/result.png"), "image/png"),
+            },
+            """[{"type":"input_text","text":"Text result: "},{"type":"input_image","image_url":"https://example.com/result.png"}]"""
+        },
+        {
+            new AIContent[] { new TextContent("Only item") },
+            """[{"type":"input_text","text":"Only item"}]"""
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(ToolCallResult_AIContent_MemberData))]
+    public async Task ToolCallResult_AIContent_SentTheSameAfterJsonRoundtrip(object result, string expectedOutput)
+    {
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User, "test"),
+            new(ChatRole.Tool, [new FunctionResultContent("call_123", result)]),
+        ];
+
+        string json = JsonSerializer.Serialize(messages, AIJsonUtilities.DefaultOptions);
+        List<ChatMessage> reloaded = JsonSerializer.Deserialize<List<ChatMessage>>(json, AIJsonUtilities.DefaultOptions)!;
+        Assert.IsType<JsonElement>(Assert.IsType<FunctionResultContent>(reloaded[1].Contents[0]).Result);
+
+        await AssertToolCallOutputAsync(messages, expectedOutput);
+        await AssertToolCallOutputAsync(reloaded, expectedOutput);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"John","age":30}""")]
+    [InlineData("""{"$type":"customShape","radius":3}""")]
+    [InlineData("""{"$type":5,"text":"numeric discriminator"}""")]
+    [InlineData("""{"$type":"data","note":"no uri"}""")]
+    [InlineData("""{"$type":"data","uri":"not a data uri"}""")]
+    [InlineData("""{"text":"late discriminator","$type":"text"}""")]
+    [InlineData("""[{"$type":"text","text":"content"},{"name":"not content"}]""")]
+    [InlineData("""[{"$type":"text","text":"content"},"not content"]""")]
+    [InlineData("""[1,2,3]""")]
+    [InlineData("""[]""")]
+    [InlineData("42")]
+    [InlineData("\"text\"")]
+    public async Task ToolCallResult_JsonElementThatIsNotAIContent_SerializesAsString(string resultJson)
+    {
+        JsonElement result = JsonSerializer.Deserialize<JsonElement>(resultJson, AIJsonUtilities.DefaultOptions);
+        string expectedOutput = JsonSerializer.Serialize(
+            JsonSerializer.Serialize(result, AIJsonUtilities.DefaultOptions),
+            AIJsonUtilities.DefaultOptions);
+
+        await AssertToolCallOutputAsync(
+            [
+                new(ChatRole.User, "test"),
+                new(ChatRole.Tool, [new FunctionResultContent("call_123", result)]),
+            ],
+            expectedOutput);
+    }
+
+    private static async Task AssertToolCallOutputAsync(IEnumerable<ChatMessage> messages, string expectedOutput)
+    {
+        string input = $$"""
+            {
+                "model":"gpt-4o-mini",
+                "input":[
+                    {
+                        "type":"message",
+                        "role":"user",
+                        "content":[{"type":"input_text","text":"test"}]
+                    },
+                    {
+                        "type":"function_call_output",
+                        "call_id":"call_123",
+                        "output":{{expectedOutput}}
+                    }
+                ]
+            }
+            """;
+
+        const string Output = """
+            {
+              "id":"resp_001",
+              "object":"response",
+              "created_at":1741892091,
+              "status":"completed",
+              "model":"gpt-4o-mini",
+              "output":[
+                {
+                  "type":"message",
+                  "id":"msg_001",
+                  "status":"completed",
+                  "role":"assistant",
+                  "content":[{"type":"output_text","text":"Done","annotations":[]}]
+                }
+              ]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        var response = await client.GetResponseAsync(messages);
+        Assert.Equal("Done", response.Text);
+    }
+
     [Fact]
     public async Task ToolCallResult_UriContentNonImage_SerializesAsInputFile()
     {

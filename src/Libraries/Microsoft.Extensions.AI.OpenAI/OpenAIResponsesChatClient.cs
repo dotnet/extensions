@@ -1038,6 +1038,46 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     }
 #pragma warning restore SCME0001
 
+    /// <summary>
+    /// Restores <see cref="AIContent"/> from a function result that was loaded from JSON, or returns <paramref name="result"/> unchanged.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="FunctionResultContent.Result"/> is typed as <see cref="object"/>, so after the history has been serialized
+    /// and rehydrated any <see cref="AIContent"/> it held is a <see cref="JsonElement"/>. The "$type" discriminator identifies it.
+    /// </remarks>
+    private static object? RehydrateAIContent(object? result)
+    {
+        if (result is not JsonElement element)
+        {
+            return result;
+        }
+
+        Type? contentType =
+            HasTypeDiscriminator(element) ? typeof(AIContent) :
+            element.ValueKind is JsonValueKind.Array && element.GetArrayLength() > 0 && element.EnumerateArray().All(HasTypeDiscriminator) ? typeof(IEnumerable<AIContent>) :
+            null;
+
+        if (contentType is null)
+        {
+            return result;
+        }
+
+        try
+        {
+            return element.Deserialize(AIJsonUtilities.DefaultOptions.GetTypeInfo(contentType)) ?? result;
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or FormatException)
+        {
+            // The JSON isn't valid AIContent, such as a tool's own JSON that also uses "$type". Treat it as any other result.
+            return result;
+        }
+
+        static bool HasTypeDiscriminator(JsonElement element) =>
+            element.ValueKind is JsonValueKind.Object &&
+            element.TryGetProperty("$type", out JsonElement discriminator) &&
+            discriminator.ValueKind is JsonValueKind.String;
+    }
+
     /// <summary>Creates a <see cref="ChatFinishReason"/> from a <see cref="ResponseIncompleteStatusReason"/>.</summary>
     private static ChatFinishReason? AsFinishReason(ResponseIncompleteStatusReason? statusReason) =>
         statusReason == ResponseIncompleteStatusReason.ContentFilter ? ChatFinishReason.ContentFilter :
@@ -1595,7 +1635,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                                 return outputItem;
                             }
 
-                            switch (resultContent.Result)
+                            switch (RehydrateAIContent(resultContent.Result))
                             {
                                 case AIContent ac:
                                     yield return SerializeAIContent(resultContent.CallId, [ac]);
