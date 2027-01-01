@@ -86,7 +86,7 @@ internal sealed partial class ContentSafetyService(ContentSafetyServiceConfigura
 
                 case JsonValueKind.String:
                     string stringValue = labelElement.GetString()!;
-                    if (double.TryParse(stringValue, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out doubleValue))
+                    if (double.TryParse(stringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out doubleValue))
                     {
                         metric = new NumericMetric(metricName, doubleValue, reason);
                     }

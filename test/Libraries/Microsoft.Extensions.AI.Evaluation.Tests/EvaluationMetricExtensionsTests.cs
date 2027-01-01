@@ -37,6 +37,16 @@ public class EvaluationMetricExtensionsTests
     }
 
     [Fact]
+    public void ScoreWithCommaIsNotParsed()
+    {
+        var metric = new NumericMetric("test");
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, "<S0>thoughts</S0><S1>reason</S1><S2>4,5</S2>"));
+
+        Assert.False(metric.TryParseEvaluationResponseWithTags(response, TimeSpan.Zero));
+        Assert.Null(metric.Value);
+    }
+
+    [Fact]
     public void MetricWithNoScoreIsFailed()
     {
         var metric = new NumericMetric("test");
