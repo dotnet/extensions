@@ -57,8 +57,6 @@ Get-ChildItem -Path src -Include '*.*sproj' -Recurse | ForEach-Object {
 $esc = [char]27
 $Errors = New-Object System.Collections.ArrayList
 $Kudos = New-Object System.Collections.ArrayList
-$ErrorsMarkdown = @();
-$KudosMarkdown = @();
 $FatalErrors = 0;
 $Warnings = 0;
 
@@ -94,7 +92,6 @@ $CoberturaReport.coverage.packages.package | ForEach-Object {
                 $Warnings++;
             }
 
-            $ErrorsMarkdown += "| $Name | Line | **$MinCodeCoverage** | $LineCoverage :small_red_triangle_down: |"
             [void]$Errors.Add(
                 (
                     New-Object PSObject -Property @{
@@ -119,7 +116,6 @@ $CoberturaReport.coverage.packages.package | ForEach-Object {
                 $Warnings++;
             }
 
-            $ErrorsMarkdown += "| $Name | Branch | **$MinCodeCoverage** | $BranchCoverage :small_red_triangle_down: |"
             [void]$Errors.Add(
                 (
                     New-Object PSObject -Property @{
@@ -136,7 +132,6 @@ $CoberturaReport.coverage.packages.package | ForEach-Object {
         [int]$lowestReported = [math]::Min([math]::Truncate($LineCoverage), [math]::Truncate($BranchCoverage));
         Write-Debug "line: $LineCoverage, branch: $BranchCoverage, min: $lowestReported, threshold: $MinCodeCoverage"
         if ([int]$MinCodeCoverage -lt $lowestReported) {
-            $KudosMarkdown += "| $Name | $MinCodeCoverage | **$lowestReported** |"
             [void]$Kudos.Add(
                 (
                     New-Object PSObject -Property @{
@@ -166,8 +161,6 @@ if ($Kudos.Count -ne 0) {
                     @{ Name="Actual"; Expression="Actual"; Width=10; Alignment = "Right" } `
                     -AutoSize -Wrap
     Write-Host "##vso[task.logissue type=warning;]Good job! The coverage increased, please update your projects"
-
-    $KudosMarkdown = @(':tada: **Good job! The coverage increased** :tada:', 'Update `MinCodeCoverage` in the project files.', "`r`n", '| Project | Expected | Actual |', '| --- | ---: | ---: |', $KudosMarkdown, "`r`n`r`n");
 }
 
 if ($Errors.Count -ne 0) {
@@ -179,24 +172,6 @@ if ($Errors.Count -ne 0) {
                     @{ Name="Actual"; Expression="Actual"; Width=10; Alignment = "Right" }, `
                     @{ Name="Coverage Type"; Expression="Coverage Type"; Width=10; Alignment = "Center" } `
                     -AutoSize -Wrap
-
-    $ErrorsMarkdown = @(":bangbang: **Found issues** :bangbang: ", "`r`n", '| Project | Coverage Type |Expected | Actual | ', '| --- | :---: | ---: | ---: |', $ErrorsMarkdown, "`r`n`r`n");
-}
-
-# Write out markdown for publishing back to AzDO
-'' | Out-File coverage-report.md -Encoding ascii
-$ErrorsMarkdown | Out-File coverage-report.md -Encoding ascii -Append
-$KudosMarkdown | Out-File coverage-report.md -Encoding ascii -Append
-
-# Set the AzDO variable used by GitHubComment@0 task
-[string]$markdown = Get-Content coverage-report.md -Raw
-if (![string]::IsNullOrWhiteSpace($markdown)) {
-    # Add link back to the Code Coverage board
-    $link = "$($env:SYSTEM_COLLECTIONURI)$env:SYSTEM_TEAMPROJECT/_build/results?buildId=$env:BUILD_BUILDID&view=codecoverage-tab"
-    $markdown = "$markdown`n`nFull code coverage report: $link"
-
-    $gitHubCommentVar = '##vso[task.setvariable variable=GITHUB_COMMENT]' + $markdown.Replace("`r`n","`n").Replace("`n","%0D%0A")
-    Write-Host $gitHubCommentVar
 }
 
 if ($FatalErrors -gt 0)

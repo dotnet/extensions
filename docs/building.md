@@ -52,7 +52,7 @@ Here are few commands that you will likely use the most:
     - `build.sh --restore`: to install the required .NET SDK, .NET tools and the toolset. This is equivalent to running `./restore.sh`.
     - `build.sh --build`: to build the solution<sup>1</sup>.
     - `build.sh --test`: to run all unit tests in the solution<sup>1</sup>.
-    - `build.sh --vs <keywords>`: to generate a "filtered" solution and save it as `SDK.sln`. It also performs the "restore" operation. Keywords can be any part of the name or path of project files you want to include. For example: `./build.sh --vs Http,Fakes,AspNetCore`.<br />
+    - `build.sh --vs <keywords>`: to generate a "filtered" solution and save it as `SDK.sln` without opening an IDE. It also performs the "restore" operation. Keywords can be any part of the name or path of project files you want to include. For example: `./build.sh --vs Http,Fakes,AspNetCore`.<br />
     If for some reason you wish to generate a solution with all projects you can pass `*` for the keyword, e.g.: `./build.sh -vs '*'` (Note: you have to escape the asterisk or use `set -f` to turn off expansion).<br />
       > Under the hood, this invokes `scripts/Slngen.ps1` script, which in turn executes [slngen tool][slngen-tool]. If you want to customize how the "filtered" solution is generated, you will need to invoke `scripts/Slngen.ps1` script directly.<br />
         Run `./scripts/Slngen.ps1 -help` for more details.
@@ -94,7 +94,8 @@ Here are few commands that you will likely use the most:
     - `build.cmd -restore`: to install the required .NET SDK, .NET tools and the toolset. This is equivalent to running `.\restore.cmd`.
     - `build.cmd -build`: to build the solution<sup>1</sup>.
     - `build.cmd -test`: to run all unit tests in the solution<sup>1</sup>.
-    - `build.cmd -vs <keywords>`: to generate a "filtered" solution, save it as `SDK.sln` and then open in Visual Studio. For example: `.\build.cmd -vs Http,Fakes`.<br />
+    - `build.cmd -vs <keywords>`: to generate a "filtered" solution, save it as `SDK.sln` and restore it without opening Visual Studio. For example: `.\build.cmd -vs Http,Fakes`.<br />
+    Add `-launch` to open the generated solution in Visual Studio instead: `.\build.cmd -vs Http,Fakes -launch`. This switch is only valid with `-vs` and is specific to the PowerShell build script (`eng\build.ps1`), also invoked by `build.cmd` and `restore.cmd`; the Bash script already does not launch an IDE.<br />
     If for some reason you wish to generate a solution with all projects you can pass `*` for the keyword, e.g.: `.\build.cmd -vs *`.<br />
       > Under the hood, this invokes `scripts\Slngen.ps1` script, which in turn executes [slngen tool][slngen-tool]. If you want to customize how the "filtered" solution is generated, you will need to invoke `scripts\Slngen.ps1` script directly.<br />
         Run `.\scripts\Slngen.ps1 -help` for more details.
@@ -108,11 +109,11 @@ To find out more about the script and its parameters run: `.\build.cmd -help`.
 Generating a new "filtered" solution and opening it in Visual Studio is as easy as running:
 
 ```powershell
-> build.cmd -vs <keywords>
+> build.cmd -vs <keywords> -launch
 ```
 
-For example, to generate a solution that contains projects with "Http" and "Fakes" in their names you can run: `.\build.cmd -vs Http,Fakes`.<br />
-If for some reason you wish to generate a solution with all projects you can pass `*` for the keyword, e.g.: `.\build.cmd -vs *`.
+For example, to generate and open a solution that contains projects with "Http" and "Fakes" in their names you can run: `.\build.cmd -vs Http,Fakes -launch`.<br />
+If for some reason you wish to generate and open a solution with all projects you can pass `*` for the keyword, e.g.: `.\build.cmd -vs * -launch`.
 
 If you already have a solution you'd like to open in Visual Studio then run the following command:
 
@@ -122,9 +123,9 @@ If you already have a solution you'd like to open in Visual Studio then run the 
 
 #### Various scripts to build and test the solution
 
-1. If you don't have a solution file, or you wish to generate a new one: run `.\restore.cmd -vs <keywords>`.
+1. If you don't have a solution file, or you wish to generate a new one: run `.\restore.cmd -vs <keywords> -launch`.
 1. If you have a solution file already (e.g., SDK.sln), then you can simply run `.\start-vs.cmd`.
-1. (Advanced) If you want to customize how the "filtered" solution is generated, you will need to invoke `scripts\Slngen.ps1` script directly followed by `start-vs.cmd`.<br />
+1. (Advanced) If you want to customize how the "filtered" solution is generated, invoke `scripts\Slngen.ps1` directly. It does not launch Visual Studio by default; add `-Launch` to open the generated solution, or run `start-vs.cmd` afterwards.<br />
    Run `.\scripts\Slngen.ps1 -help` for more details.
 
 ### Building from Visual Studio Code

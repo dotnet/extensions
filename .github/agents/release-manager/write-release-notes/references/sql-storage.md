@@ -1,6 +1,6 @@
 # SQL Schema and Patterns
 
-Use the SQL tool for all structured data storage during the release notes pipeline. Do **not** write intermediate files to disk.
+Use the SQL tool for all structured data storage during the release notes pipeline. Do **not** write intermediate files to disk; the only exception is the composed draft markdown saved in the session `files/` folder.
 
 ## Core tables
 

@@ -37,25 +37,26 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     // chat history, so the id is available when reconstructing the reasoning item for a subsequent request.
     // Stateless (store=false) resume of encrypted reasoning requires this id or the service rejects the item.
     private const string ReasoningItemIdKey = "reasoningItemId";
+    private const string FunctionCallNamespaceKey = "openai.functionCallNamespace";
 
     // These delegate instances are used to call the internal overloads of CreateResponseAsync and CreateResponseStreamingAsync that accept
     // a RequestOptions. These should be replaced once a better way to pass RequestOptions is available.
 
-    private static readonly Func<ResponsesClient, CreateResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>?
+    private static readonly Func<ResponsesClient, CreateResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>?
         _createResponseStreamingAsync =
-        (Func<ResponsesClient, CreateResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>?)
+        (Func<ResponsesClient, CreateResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>?)
         typeof(ResponsesClient).GetMethod(
             nameof(ResponsesClient.CreateResponseStreamingAsync), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
             null, [typeof(CreateResponseOptions), typeof(RequestOptions)], null)
-        ?.CreateDelegate(typeof(Func<ResponsesClient, CreateResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>));
+        ?.CreateDelegate(typeof(Func<ResponsesClient, CreateResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>));
 
-    private static readonly Func<ResponsesClient, GetResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>?
+    private static readonly Func<ResponsesClient, GetResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>?
         _getResponseStreamingAsync =
-        (Func<ResponsesClient, GetResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>?)
+        (Func<ResponsesClient, GetResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>?)
         typeof(ResponsesClient).GetMethod(
             nameof(ResponsesClient.GetResponseStreamingAsync), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
             null, [typeof(GetResponseOptions), typeof(RequestOptions)], null)
-        ?.CreateDelegate(typeof(Func<ResponsesClient, GetResponseOptions, RequestOptions, AsyncCollectionResult<StreamingResponseUpdate>>));
+        ?.CreateDelegate(typeof(Func<ResponsesClient, GetResponseOptions, RequestOptions, Task<AsyncStreamingResult<StreamingResponseUpdate>>>));
 
     /// <summary>Metadata about the client.</summary>
     private readonly ChatClientMetadata _metadata;
@@ -133,13 +134,23 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     {
         OpenAIClientExtensions.AddOpenAIResponseAttributes(responseResult.ServiceTier?.ToString(), systemFingerprint: null);
 
+        // Streaming responses derive the default finish reason when the completed event arrives.
+        // Apply the same fallback for non-streaming completed responses so both paths report the
+        // same ChatResponse.FinishReason.
+        bool hasFunctionCall = responseResult.OutputItems?.Any(item => item is FunctionCallResponseItem) == true;
+        ChatFinishReason? finishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason);
+        if (finishReason is null && responseResult.Status == ResponseStatus.Completed)
+        {
+            finishReason = hasFunctionCall ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop;
+        }
+
         // Convert and return the results.
         ChatResponse response = new()
         {
             ConversationId = IsStoredOutputDisabled(openAIOptions, responseResult) ? null : (conversationId ?? responseResult.Id),
             CreatedAt = responseResult.CreatedAt,
             ContinuationToken = CreateContinuationToken(responseResult),
-            FinishReason = AsFinishReason(responseResult.IncompleteStatusDetails?.Reason),
+            FinishReason = finishReason,
             ModelId = responseResult.Model,
             RawRepresentation = responseResult,
             ResponseId = responseResult.Id,
@@ -208,7 +219,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     break;
 
                 case FunctionCallResponseItem functionCall:
-                    var fcc = OpenAIClientExtensions.ParseCallContent(functionCall.FunctionArguments, functionCall.CallId, functionCall.FunctionName);
+                    var fcc = CreateFunctionCallContent(functionCall);
                     fcc.RawRepresentation = outputItem;
                     message.Contents.Add(fcc);
                     break;
@@ -325,6 +336,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
+        // Keep request preparation and validation synchronous before returning the iterator.
         _ = Throw.IfNull(messages);
 
         OpenAIClientExtensions.AddOpenAIApiType(OpenAIClientExtensions.OpenAIApiTypeResponses);
@@ -332,30 +344,58 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
         var openAIOptions = AsCreateResponseOptions(options, out string? openAIConversationId);
         openAIOptions.StreamingEnabled = true;
 
+        ResponsesClientContinuationToken? token = GetContinuationToken(messages, options);
+        if (token is null)
+        {
+            foreach (var responseItem in ToOpenAIResponseItems(messages, options))
+            {
+                openAIOptions.InputItems.Add(responseItem);
+            }
+        }
+
+        return GetStreamingResponseCoreAsync(openAIOptions, openAIConversationId, token, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseCoreAsync(
+        CreateResponseOptions openAIOptions, string? openAIConversationId, ResponsesClientContinuationToken? token,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         // Provided continuation token signals that an existing background response should be fetched.
-        if (GetContinuationToken(messages, options) is { } token)
+        if (token is not null)
         {
             GetResponseOptions getOptions = new(token.ResponseId) { StartingAfter = token.SequenceNumber, StreamingEnabled = true };
 
             Debug.Assert(_getResponseStreamingAsync is not null, $"Unable to find {nameof(_getResponseStreamingAsync)} method");
-            IAsyncEnumerable<StreamingResponseUpdate> getUpdates = _getResponseStreamingAsync is not null ?
+            AsyncStreamingResult<StreamingResponseUpdate> getUpdates = await (_getResponseStreamingAsync is not null ?
                 _getResponseStreamingAsync(_responseClient, getOptions, cancellationToken.ToRequestOptions(streaming: true, _requestPolicies)) :
-                _responseClient.GetResponseStreamingAsync(getOptions, cancellationToken);
+                _responseClient.GetResponseStreamingAsync(getOptions, cancellationToken)).ConfigureAwait(false);
 
-            return FromOpenAIStreamingResponseUpdatesAsync(getUpdates, openAIOptions, openAIConversationId, token.ResponseId, cancellationToken);
-        }
+            await foreach (ChatResponseUpdate update in FromOpenAIStreamingResponseUpdatesAsync(
+                getUpdates,
+                openAIOptions,
+                openAIConversationId,
+                token.ResponseId,
+                cancellationToken).ConfigureAwait(false))
+            {
+                yield return update;
+            }
 
-        foreach (var responseItem in ToOpenAIResponseItems(messages, options))
-        {
-            openAIOptions.InputItems.Add(responseItem);
+            yield break;
         }
 
         Debug.Assert(_createResponseStreamingAsync is not null, $"Unable to find {nameof(_createResponseStreamingAsync)} method");
-        AsyncCollectionResult<StreamingResponseUpdate> createUpdates = _createResponseStreamingAsync is not null ?
+        AsyncStreamingResult<StreamingResponseUpdate> createUpdates = await (_createResponseStreamingAsync is not null ?
             _createResponseStreamingAsync(_responseClient, openAIOptions, cancellationToken.ToRequestOptions(streaming: true, _requestPolicies)) :
-            _responseClient.CreateResponseStreamingAsync(openAIOptions, cancellationToken);
+            _responseClient.CreateResponseStreamingAsync(openAIOptions, cancellationToken)).ConfigureAwait(false);
 
-        return FromOpenAIStreamingResponseUpdatesAsync(createUpdates, openAIOptions, openAIConversationId, cancellationToken: cancellationToken);
+        await foreach (ChatResponseUpdate update in FromOpenAIStreamingResponseUpdatesAsync(
+            createUpdates,
+            openAIOptions,
+            openAIConversationId,
+            cancellationToken: cancellationToken).ConfigureAwait(false))
+        {
+            yield return update;
+        }
     }
 
     internal static async IAsyncEnumerable<ChatResponseUpdate> FromOpenAIStreamingResponseUpdatesAsync(
@@ -425,12 +465,18 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     goto default;
 
                 case StreamingResponseIncompleteUpdate incompleteUpdate:
+                {
+                    // response.incomplete is a terminal event sent instead of response.completed, so it carries the usage and the reason the response stopped.
                     createdAt = incompleteUpdate.Response.CreatedAt;
                     responseId = incompleteUpdate.Response.Id;
                     UpdateConversationId(responseId, incompleteUpdate.Response);
                     modelId = incompleteUpdate.Response.Model;
                     latestResponseStatus = incompleteUpdate.Response.Status;
-                    goto default;
+                    var update = CreateUpdate(ToUsageDetails(incompleteUpdate.Response) is { } usage ? new UsageContent(usage) : null);
+                    update.FinishReason = AsFinishReason(incompleteUpdate.Response.IncompleteStatusDetails?.Reason);
+                    yield return update;
+                    break;
+                }
 
                 case StreamingResponseFailedUpdate failedUpdate:
                     createdAt = failedUpdate.Response.CreatedAt;
@@ -515,7 +561,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                     {
                         // Translate completed ResponseItems into their corresponding abstraction representations.
                         case FunctionCallResponseItem fcri:
-                            yield return CreateUpdate(OpenAIClientExtensions.ParseCallContent(fcri.FunctionArguments.ToString(), fcri.CallId, fcri.FunctionName));
+                            yield return CreateUpdate(CreateFunctionCallContent(fcri));
                             break;
 
                         case McpToolCallItem mtci:
@@ -951,6 +997,46 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
 
         return content;
     }
+
+#pragma warning disable SCME0001 // JsonPatch is experimental
+    /// <summary>Creates a function call and retains the namespace needed to replay it.</summary>
+    private static FunctionCallContent CreateFunctionCallContent(FunctionCallResponseItem item)
+    {
+        var content = OpenAIClientExtensions.ParseCallContent(item.FunctionArguments, item.CallId, item.FunctionName);
+
+        // AdditionalProperties survives JSON-backed history, unlike RawRepresentation.
+        if (item.Patch.TryGetValue("$.namespace"u8, out string? functionNamespace) && !string.IsNullOrEmpty(functionNamespace))
+        {
+            (content.AdditionalProperties ??= [])[FunctionCallNamespaceKey] = functionNamespace;
+        }
+
+        return content;
+    }
+
+    /// <summary>Reconstructs a native function call from the typed content and its replay metadata.</summary>
+    private static FunctionCallResponseItem ToFunctionCallResponseItem(FunctionCallContent content)
+    {
+        var item = ResponseItem.CreateFunctionCallItem(
+            content.CallId,
+            content.Name,
+            BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
+                content.Arguments,
+                AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+
+        if (content.AdditionalProperties?.TryGetValue(FunctionCallNamespaceKey, out object? namespaceValue) is true)
+        {
+            string? functionNamespace = namespaceValue as string ??
+                (namespaceValue is JsonElement { ValueKind: JsonValueKind.String } jsonElement ? jsonElement.GetString() : null);
+
+            if (functionNamespace is { Length: > 0 })
+            {
+                item.Patch.Set("$.namespace"u8, functionNamespace);
+            }
+        }
+
+        return item;
+    }
+#pragma warning restore SCME0001
 
     /// <summary>Creates a <see cref="ChatFinishReason"/> from a <see cref="ResponseIncompleteStatusReason"/>.</summary>
     private static ChatFinishReason? AsFinishReason(ResponseIncompleteStatusReason? statusReason) =>
@@ -1588,12 +1674,7 @@ internal sealed class OpenAIResponsesChatClient : IChatClient
                             break;
 
                         case FunctionCallContent callContent:
-                            yield return ResponseItem.CreateFunctionCallItem(
-                                callContent.CallId,
-                                callContent.Name,
-                                BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(
-                                    callContent.Arguments,
-                                    AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)))));
+                            yield return ToFunctionCallResponseItem(callContent);
                             break;
 
                         case ToolApprovalRequestContent toolReq when toolReq.ToolCall is McpServerToolCallContent mcpToolCall:

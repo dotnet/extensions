@@ -33,6 +33,14 @@ public class OpenAIResponseClientTests
     }
 
     [Fact]
+    public void GetStreamingResponseAsync_NullMessages_ThrowsSynchronously()
+    {
+        using IChatClient client = new OpenAIClient(new ApiKeyCredential("key")).GetResponsesClient().AsIChatClient("model");
+
+        Assert.Throws<ArgumentNullException>("messages", () => client.GetStreamingResponseAsync(null!));
+    }
+
+    [Fact]
     public void AsIChatClient_ProducesExpectedMetadata()
     {
         Uri endpoint = new("http://localhost/some/endpoint");
@@ -164,7 +172,7 @@ public class OpenAIResponseClientTests
         Assert.Equal(ChatRole.Assistant, response.Messages.Single().Role);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         Assert.NotNull(response.Usage);
         Assert.Equal(26, response.Usage.InputTokenCount);
@@ -1008,7 +1016,7 @@ public class OpenAIResponseClientTests
         Assert.Empty(response.Text);
         Assert.Equal("computer-use-preview-2025-03-11", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
         ChatMessage responseMessage = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, responseMessage.Role);
         Assert.Equal(2, responseMessage.Contents.Count);
@@ -1475,7 +1483,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_67d327649b288191aeb46a824e49dc40058a5e08c46a181d", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_741_891_428), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         Assert.Equal(2, response.Messages.Count);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -1728,7 +1736,7 @@ public class OpenAIResponseClientTests
             Assert.Equal("resp_06ee3b1962eeb8470068e6b21c377081a3a20dbf60eee7a736", response.ConversationId);
             Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
             Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_759_949_340), response.CreatedAt);
-            Assert.Null(response.FinishReason);
+            Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
             var message = Assert.Single(response.Messages);
             Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -2105,7 +2113,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_68be416397ec81918c48ef286530b8140384f747588fc3f5", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_757_299_043), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         var message = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -2725,7 +2733,7 @@ public class OpenAIResponseClientTests
         Assert.Equal("resp_689023b0fa88819f99f48aff343d5ad50475557f6fefb5f0", response.ConversationId);
         Assert.Equal("gpt-4o-mini-2024-07-18", response.ModelId);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_757_299_100), response.CreatedAt);
-        Assert.Null(response.FinishReason);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
 
         var message = Assert.Single(response.Messages);
         Assert.Equal(ChatRole.Assistant, response.Messages[0].Role);
@@ -3357,7 +3365,7 @@ public class OpenAIResponseClientTests
     }
 
     [Fact]
-    public async Task GetStreamingResponseAsync_BackgroundResponses_StreamResumption_WithMessages()
+    public void GetStreamingResponseAsync_BackgroundResponses_StreamResumption_WithMessages()
     {
         using VerbatimHttpHandler handler = new(string.Empty, string.Empty);
         using HttpClient httpClient = new(handler);
@@ -3373,14 +3381,7 @@ public class OpenAIResponseClientTests
             }
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-        {
-            await foreach (var update in client.GetStreamingResponseAsync("Please book a hotel for me", chatOptions))
-#pragma warning disable S108 // Nested blocks of code should not be left empty
-            {
-            }
-#pragma warning restore S108 // Nested blocks of code should not be left empty
-        });
+        Assert.Throws<InvalidOperationException>(() => client.GetStreamingResponseAsync("Please book a hotel for me", chatOptions));
     }
 
     [Fact]
@@ -5769,6 +5770,69 @@ public class OpenAIResponseClientTests
     }
 
     [Fact]
+    public async Task NonStreamingCompletedResponse_MapsFinishReasonToStop()
+    {
+        const string Input = """
+            {
+                "model":"gpt-4o-mini",
+                "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}]
+            }
+            """;
+
+        const string Output = """
+            {
+              "id":"resp_001",
+              "object":"response",
+              "created_at":1741892091,
+              "status":"completed",
+              "model":"gpt-4o-mini",
+              "output":[{"type":"message","id":"msg_001","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Done","annotations":[]}]}]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        var response = await client.GetResponseAsync("test");
+
+        Assert.NotNull(response);
+        Assert.Equal("Done", response.Text);
+        Assert.Equal(ChatFinishReason.Stop, response.FinishReason);
+    }
+
+    [Fact]
+    public async Task NonStreamingCompletedResponseWithFunctionCall_MapsFinishReasonToToolCalls()
+    {
+        const string Input = """
+            {
+                "model":"gpt-4o-mini",
+                "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}]
+            }
+            """;
+
+        const string Output = """
+            {
+              "id":"resp_001",
+              "object":"response",
+              "created_at":1741892091,
+              "status":"completed",
+              "model":"gpt-4o-mini",
+              "output":[{"type":"function_call","id":"fc_001","call_id":"call_123","name":"get_weather","arguments":"{\"city\":\"Paris\"}","status":"completed"}]
+            }
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        var response = await client.GetResponseAsync("test");
+
+        Assert.NotNull(response);
+        Assert.Equal(ChatFinishReason.ToolCalls, response.FinishReason);
+    }
+
+    [Fact]
     public async Task StreamingResponseWithQueuedUpdate_HandlesCorrectly()
     {
         const string Input = """
@@ -5874,6 +5938,55 @@ public class OpenAIResponseClientTests
 
         Assert.True(updates.Count >= 2);
         Assert.All(updates, u => Assert.Equal("resp_001", u.ResponseId));
+    }
+
+    [Fact]
+    public async Task StreamingResponseWithIncompleteUpdate_SurfacesFinishReasonAndUsage()
+    {
+        const string Input = """
+            {
+                "model":"gpt-4o-mini",
+                "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}],
+                "stream":true
+            }
+            """;
+
+        const string Output = """
+            event: response.created
+            data: {"type":"response.created","response":{"id":"resp_001","object":"response","created_at":1741892091,"status":"in_progress","model":"gpt-4o-mini","output":[]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_001","type":"message","status":"in_progress","content":[],"role":"assistant"}}
+
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","item_id":"msg_001","output_index":0,"content_index":0,"delta":"Partial"}
+
+            event: response.incomplete
+            data: {"type":"response.incomplete","response":{"id":"resp_001","object":"response","created_at":1741892091,"status":"incomplete","model":"gpt-4o-mini","output":[{"type":"message","id":"msg_001","status":"incomplete","role":"assistant","content":[{"type":"output_text","text":"Partial","annotations":[]}]}],"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":0},"output_tokens":16,"output_tokens_details":{"reasoning_tokens":10},"total_tokens":28}}}
+
+
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, Output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+
+        List<ChatResponseUpdate> updates = [];
+        await foreach (var update in client.GetStreamingResponseAsync("test"))
+        {
+            updates.Add(update);
+        }
+
+        Assert.Equal(ChatFinishReason.Length, updates[updates.Count - 1].FinishReason);
+
+        ChatResponse response = updates.ToChatResponse();
+        Assert.Equal("Partial", response.Text);
+        Assert.Equal(ChatFinishReason.Length, response.FinishReason);
+        Assert.NotNull(response.Usage);
+        Assert.Equal(12, response.Usage.InputTokenCount);
+        Assert.Equal(16, response.Usage.OutputTokenCount);
+        Assert.Equal(10, response.Usage.ReasoningTokenCount);
+        Assert.Equal(28, response.Usage.TotalTokenCount);
     }
 
     [Fact]
@@ -6138,6 +6251,57 @@ public class OpenAIResponseClientTests
         var annotatedUpdate = updates.FirstOrDefault(u => u.Contents.Any(c => c.Annotations?.Count > 0));
         Assert.NotNull(annotatedUpdate);
         Assert.NotEmpty(annotatedUpdate.Contents.First().Annotations!);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task StreamingFunctionCallPreservesNamespaceWhenReplayed(bool namespaced, bool persistHistory)
+    {
+        const string Input = """
+            {"model":"gpt-4o-mini","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}],"stream":true}
+            """;
+        string namespaceProperty = namespaced ? ",\"namespace\":\"weather\"" : "";
+        string output = $$$"""
+            event: response.created
+            data: {"type":"response.created","response":{"id":"resp_001","object":"response","created_at":1741892091,"status":"in_progress","model":"gpt-4o-mini","output":[]}}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_001","type":"function_call","call_id":"call_001","name":"GetWeather","arguments":"","status":"in_progress"{{{namespaceProperty}}}}}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_001","type":"function_call","call_id":"call_001","name":"GetWeather","arguments":"{\"city\":\"Tbilisi\"}","status":"completed"{{{namespaceProperty}}}}}
+
+
+            """;
+
+        using VerbatimHttpHandler handler = new(Input, output);
+        using HttpClient httpClient = new(handler);
+        using IChatClient client = CreateResponseClient(httpClient, "gpt-4o-mini");
+        ChatResponse response = await client.GetStreamingResponseAsync("test").ToChatResponseAsync();
+        ChatMessage message = Assert.Single(response.Messages);
+        if (persistHistory)
+        {
+            string json = JsonSerializer.Serialize(message, AIJsonUtilities.DefaultOptions);
+            message = JsonSerializer.Deserialize<ChatMessage>(json, AIJsonUtilities.DefaultOptions)!;
+        }
+
+        var call = Assert.IsType<FunctionCallContent>(Assert.Single(message.Contents));
+        Assert.Equal("call_001", call.CallId);
+        Assert.Equal("GetWeather", call.Name);
+        ResponseItem item = Assert.Single(new[] { message }.AsOpenAIResponseItems());
+        using var replay = JsonDocument.Parse(ModelReaderWriter.Write(item, new ModelReaderWriterOptions("W")).ToMemory());
+        Assert.Equal("call_001", replay.RootElement.GetProperty("call_id").GetString());
+        Assert.Equal("GetWeather", replay.RootElement.GetProperty("name").GetString());
+        using var arguments = JsonDocument.Parse(replay.RootElement.GetProperty("arguments").GetString()!);
+        Assert.Equal("Tbilisi", arguments.RootElement.GetProperty("city").GetString());
+        Assert.Equal(namespaced, replay.RootElement.TryGetProperty("namespace", out var toolNamespace));
+        if (namespaced)
+        {
+            Assert.Equal("weather", toolNamespace.GetString());
+        }
     }
 
     [Fact]

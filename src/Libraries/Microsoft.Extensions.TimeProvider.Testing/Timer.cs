@@ -27,6 +27,8 @@ internal sealed class Timer : ITimer
         _state = state;
     }
 
+    internal event EventHandler? Changing;
+
     public bool Change(TimeSpan dueTime, TimeSpan period)
     {
         var dueTimeMs = (long)dueTime.TotalMilliseconds;
@@ -44,28 +46,43 @@ internal sealed class Timer : ITimer
             return false;
         }
 
-        var waiter = _waiter;
-        if (waiter is not null)
+        Changing?.Invoke(this, EventArgs.Empty);
+
+        // the same lock as the waiter list, so Dispose on another thread happens either before or after all of this
+        lock (timeProvider.Waiters)
         {
-            // remove any previous waiter
-            timeProvider.RemoveWaiter(waiter);
-            _waiter = null;
+            if (_timeProvider is null)
+            {
+                // timer has been disposed while we were waiting for the lock
+                return false;
+            }
+
+            var waiter = _waiter;
+            if (waiter is not null)
+            {
+                // remove any previous waiter
+                timeProvider.RemoveWaiter(waiter);
+                _waiter = null;
+            }
+
+            if (dueTimeMs < 0)
+            {
+                // this waiter will never wake up, so just bail
+                return true;
+            }
+
+            if (periodMs < 0 || periodMs == Timeout.Infinite)
+            {
+                // normalize
+                period = TimeSpan.Zero;
+            }
+
+            _waiter = waiter = new Waiter(_callback!, _state, period.Ticks);
+            timeProvider.AddWaiter(waiter, dueTime.Ticks);
         }
 
-        if (dueTimeMs < 0)
-        {
-            // this waiter will never wake up, so just bail
-            return true;
-        }
-
-        if (periodMs < 0 || periodMs == Timeout.Infinite)
-        {
-            // normalize
-            period = TimeSpan.Zero;
-        }
-
-        _waiter = waiter = new Waiter(_callback!, _state, period.Ticks);
-        timeProvider.AddWaiter(waiter, dueTime.Ticks);
+        // this invokes callbacks, so not while holding the lock
+        timeProvider.WakeWaiters();
         return true;
     }
 
@@ -91,15 +108,25 @@ internal sealed class Timer : ITimer
 
     private void Dispose(bool _)
     {
-        var waiter = _waiter;
-        if (waiter is not null)
+        var timeProvider = _timeProvider;
+        if (timeProvider is null)
         {
-            _timeProvider?.RemoveWaiter(waiter);
-            _waiter = null;
+            // timer has already been disposed
+            return;
         }
 
-        _timeProvider = null;
-        _callback = null;
-        _state = null;
+        lock (timeProvider.Waiters)
+        {
+            var waiter = _waiter;
+            if (waiter is not null)
+            {
+                timeProvider.RemoveWaiter(waiter);
+                _waiter = null;
+            }
+
+            _timeProvider = null;
+            _callback = null;
+            _state = null;
+        }
     }
 }
